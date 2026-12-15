@@ -1,0 +1,18 @@
+# environment
+.venv/
+__pycache__/
+*.pyc
+
+# personal data and runtime files - never commit these
+config.json
+account_cache.json
+*.log
+pob_core/
+pob_core.prev/
+pob_update_*/
+
+# build output
+build/
+dist/
+Output/
+*.spec

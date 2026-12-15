@@ -24,7 +24,7 @@ import requests
 import pyperclip
 import customtkinter as ctk
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 TESTED_POB = "2.68"            # Path of Building version the app was developed against
 USER_AGENT = f"PoEAssistant/{APP_VERSION} (unofficial item comparison tool)"
 
@@ -128,6 +128,8 @@ def classify_drop(raw):
     }
     if item_class in exact:
         slots = exact[item_class]
+    elif item_class in ("life flasks", "mana flasks", "hybrid flasks", "utility flasks", "jewels", "abyss jewels"):
+        slots = ["@AUTO"]     # the engine tries every valid slot of your build (flask slots, allocated jewel sockets)
     elif any(w in item_class for w in WEAPON_WORDS):
         slots = ["Weapon 1"]
 
@@ -195,7 +197,7 @@ def evaluate(results):
         verdict, color, advice = "TRADE-OFF", WARN, "Depends: more damage or more defence."
     else:
         verdict, color, advice = "NO CHANGE", "#6b7280", "No difference for your build."
-    where = r["slot"] + (f"  ·  replaces: {r['equipped'][:30]}" if r.get("equipped") else "  ·  empty slot")
+    where = (r.get("label") or r["slot"]) + (f"  ·  replaces: {r['equipped'][:30]}" if r.get("equipped") else "  ·  empty slot")
     return {"verdict": verdict, "color": color, "advice": advice, "best": best, "where": where,
             "stats": stat_changes(r["base"], r["new"])}
 
@@ -498,11 +500,12 @@ def explain(best, analysis_new, analysis_eq, new_name, eq_name):
 class EngineWorker(threading.Thread):
     """Jedyny watek, ktory dotyka Path of Building (silnik Lua nie lubi wielu watkow)."""
 
-    def __init__(self, results, skip_versions=None):
+    def __init__(self, results, skip_versions=None, skip_jit=""):
         super().__init__(daemon=True)
         self.tasks = queue.Queue()
         self.results = results
         self.skip_versions = list(skip_versions or [])
+        self.skip_jit = skip_jit          # LuaJIT version at the time the versions were skipped
         self.engine = None
 
     def start_engine(self):
@@ -513,9 +516,16 @@ class EngineWorker(threading.Thread):
     def run(self):
         try:
             from pob_updater import PoBUpdater, KNOWN_GOOD
+            from pob_engine import lua_engine_version
+            jit = lua_engine_version()
+            skip = self.skip_versions
+            if skip and self.skip_jit != jit:
+                # the embedded LuaJIT changed (the 'lupa' package was updated): give skipped versions another chance
+                log(f"LuaJIT changed ({self.skip_jit or 'unknown'} -> {jit}); retrying skipped Path of Building versions")
+                skip = []
             updater = PoBUpdater(CORE_DIR, USER_AGENT, log=lambda s: log(f"[PoB update] {s}"),
                                  progress=lambda s: self.results.put(("status", s)),
-                                 skip_versions=self.skip_versions)
+                                 skip_versions=skip)
             self.results.put(("status", "Checking Path of Building data..."))
             info = updater.ensure()
             try:
@@ -528,7 +538,7 @@ class EngineWorker(threading.Thread):
                 if not bad or bad == KNOWN_GOOD:
                     raise
                 log(f"Path of Building {bad} failed to start:\n" + traceback.format_exc())
-                self.results.put(("bad_pob", bad))
+                self.results.put(("bad_pob", (bad, jit)))
                 restored = updater.rollback() if info.get("updated") else False
                 if not restored:
                     self.results.put(("status", f"Path of Building {bad} is not supported yet - installing a tested version..."))
@@ -836,7 +846,7 @@ class App:
         self.equipped_cache = {}
         self.compare_pending = False
         self.results = queue.Queue()
-        self.worker = EngineWorker(self.results, self.cfg.get("skip_pob_versions", []))
+        self.worker = EngineWorker(self.results, self.cfg.get("skip_pob_versions", []), self.cfg.get("skip_pob_lua", ""))
 
         x = self.cfg.get("pos_x", self.root.winfo_screenwidth() - 490)
         y = self.cfg.get("pos_y", 40)
@@ -1256,8 +1266,9 @@ class App:
         if not self.current_drop or not self.last_results:
             return
         ev = evaluate(self.last_results)
+        best_r = ev["best"]["r"]
         self.compare_win.show_data(self.current_drop, ev, self.last_analysis,
-                                   self.equipped_cache.get(self.best_slot), self.best_slot)
+                                   self.equipped_cache.get(self.best_slot), best_r.get("label") or self.best_slot)
 
     # --- pomysly na ulepszenia
     def request_upgrades(self):
@@ -1305,11 +1316,16 @@ class App:
                 self.set_status(f"PoB ready ({ver or 'unknown version'}).", MUTED)
             self.start_sync()
         elif kind == "bad_pob":
+            bad, jit = data
+            if self.cfg.get("skip_pob_lua") != jit:
+                self.cfg["skip_pob_versions"] = []
             skipped = self.cfg.setdefault("skip_pob_versions", [])
-            if data not in skipped:
-                skipped.append(data)
+            if bad not in skipped:
+                skipped.append(bad)
+            self.cfg["skip_pob_lua"] = jit
             self.save_config()
-            self.set_status(f"PoB {data} is not compatible yet - using the previous version.", WARN)
+            self.set_status(f"PoB {bad} needs newer Lua features than this app's engine has - using a tested version. "
+                            "Updating the app or its libraries may enable it.", WARN)
         elif kind == "fatal":
             self.set_status(data, BAD)
         elif kind == "chars":
@@ -1404,7 +1420,27 @@ def migrate_old_files():
             pass
 
 
+def run_selftest():
+    """For the build scripts/CI: checks that every dependency is present in the (frozen) application."""
+    problems = []
+    try:
+        import customtkinter, requests, pyperclip  # noqa: F401
+        import pob_updater  # noqa: F401
+        from pob_engine import LuaRuntime
+        assert LuaRuntime().eval("1 + 1") == 2
+    except Exception:
+        problems.append(traceback.format_exc())
+    try:
+        with open(os.path.join(DATA_DIR, "selftest.txt"), "w", encoding="utf-8") as f:
+            f.write("OK\n" if not problems else "FAILED\n" + "\n".join(problems))
+    except Exception:
+        pass
+    return 1 if problems else 0
+
+
 if __name__ == "__main__":
+    if "--selftest" in sys.argv:
+        sys.exit(run_selftest())
     try:
         migrate_old_files()
         App().run()

@@ -1,0 +1,62 @@
+name: Build Windows installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --only-binary lupa -r requirements.txt pyinstaller
+
+      - name: Build with PyInstaller
+        run: pyinstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater poe_assistant.py
+
+      - name: Self-test the built application
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\PoE Assistant\PoE Assistant.exe" -ArgumentList "--selftest" -Wait -PassThru
+          Get-Content "$env:LOCALAPPDATA\PoE Assistant\selftest.txt" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { throw "Self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = python tools/get_version.py
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Install Inno Setup
+        run: choco install innosetup -y --no-progress
+
+      - name: Compile installer and portable zip
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DMyAppVersion=${{ steps.ver.outputs.version }}" installer.iss
+          Compress-Archive -Path "dist\PoE Assistant\*" -DestinationPath "Output\PoE-Assistant-portable-${{ steps.ver.outputs.version }}.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-build
+          path: Output/*
+
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Output/*
+          prerelease: true
