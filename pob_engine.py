@@ -21,13 +21,41 @@ class PoBError(Exception):
 
 
 # Czesc 1: atrapy funkcji okna PoB, tlumaczenie "+=" i zastepczy lua-utf8 (sprawdzone testem).
-LUA_BASE = r"""
+LUA_COMPAT = r"""
 print("   Lua engine: " .. (jit and jit.version or "no jit (plain Lua, PoB may not work)"))
 package.path = POB_PATH .. "lua/?.lua;" .. POB_PATH .. "lua/?/init.lua;" .. POB_PATH .. "?.lua;" .. package.path
 
 
--- === Tlumaczenie zapisu "a += b" na "a = a + (b)" (zwykly LuaJIT go nie rozumie) ===
-local OPS = { { "%+", "+" }, { "%-", "-" }, { "%*", "*" }, { "/", "/" }, { "%.%.", ".." } }
+-- === Compatibility: rewrite "a += b" as "a = a + (b)" for LuaJIT builds that lack the syntax ===
+local function can(code) return loadstring(code) ~= nil end
+-- What does the embedded LuaJIT understand natively? (newer LuaJIT builds include the "3.0 syntax extensions")
+CAPS = {
+    compound = can("local a = 1 a += 1"),
+    concat_assign = can('local a = "x" a ..= "y"'),
+    safe_nav = can("local a = nil local b = a?.x"),
+    coalesce = can("local a = nil local b = a ?? 1"),
+    ["continue"] = can("for i = 1, 2 do if i == 1 then continue end end"),
+    not_equal = can("local x = 1 != 2"),
+}
+do
+    local parts = {}
+    for _, k in ipairs({ "compound", "concat_assign", "safe_nav", "coalesce", "continue", "not_equal" }) do
+        parts[#parts + 1] = k .. "=" .. tostring(CAPS[k])
+    end
+    print("   LuaJIT syntax: " .. table.concat(parts, " "))
+end
+function GetCapsJson() return require("dkjson").encode(CAPS) end
+
+-- Compound assignment is rewritten only for the operators the engine does NOT support natively.
+local PROBES = {
+    { "%+", "+", "local a = 1 a += 1" }, { "%-", "-", "local a = 1 a -= 1" },
+    { "%*", "*", "local a = 1 a *= 1" }, { "/", "/", "local a = 1 a /= 1" },
+    { "%.%.", "..", 'local a = "x" a ..= "y"' },
+}
+local OPS = {}
+for _, pr in ipairs(PROBES) do
+    if not can(pr[3]) then OPS[#OPS + 1] = { pr[1], pr[2] } end
+end
 local KEYWORDS = { ["else"] = 1, ["then"] = 1, ["do"] = 1, ["end"] = 1, ["if"] = 1, ["elseif"] = 1,
                    ["while"] = 1, ["for"] = 1, ["repeat"] = 1, ["return"] = 1, ["local"] = 1,
                    ["and"] = 1, ["or"] = 1, ["not"] = 1, ["function"] = 1 }
@@ -51,6 +79,7 @@ local function fixLine(line)
     return line
 end
 function PreprocessSource(src)
+    if #OPS == 0 then return src end
     if not (src:find("[%+%-%*/]=") or src:find("%.%.=")) then return src end
     local out, n = {}, 0
     for line in (src .. "\n"):gmatch("(.-)\n") do
@@ -116,6 +145,21 @@ package.preload["lua-utf8"] = function()
     return setmetatable(u, { __index = string })
 end
 
+local l_require = require
+function require(name)
+    if name == "lcurl.safe" or name == "lcurl" then return nil end
+    return l_require(name)
+end
+
+function Step(label, f)
+    local ok, err = pcall(f)
+    if ok then print("[OK]   " .. label) else print("[ERROR] " .. label .. "\n       " .. tostring(err)) end
+    return ok
+end
+"""
+
+# Host functions implemented here (fallback when the official definition file is missing or fails).
+LUA_HOST_LEGACY = r"""
 function PCall(func, ...)
     local ret = { pcall(func, ...) }
     if ret[1] then table.remove(ret, 1) return nil, unpack(ret) else return ret[2] end
@@ -199,16 +243,25 @@ function SetCallback(name, func) callbackTable[name] = func end
 function GetCallback(name) return callbackTable[name] end
 function SetMainObject(obj) mainObject = obj end
 
-local l_require = require
-function require(name)
-    if name == "lcurl.safe" or name == "lcurl" then return nil end
-    return l_require(name)
-end
+"""
 
-function Step(label, f)
-    local ok, err = pcall(f)
-    if ok then print("[OK]   " .. label) else print("[ERROR] " .. label .. "\n       " .. tostring(err)) end
-    return ok
+# Host functions from Path of Building's own headless support.
+LUA_HOST_OFFICIAL = r"""
+-- Host API taken from Path of Building's own headless support (HeadlessWrapper.lua / _SimpleGraphic.def.lua),
+-- so new host functions added by Path of Building do not need to be re-implemented here.
+__callbackTable__ = {}
+dofile(POB_PATH .. "_SimpleGraphic.def.lua")
+
+function GetVirtualScreenSize() return 1920, 1080 end
+function GetTime() return os.clock() * 1000 end
+function ConPrintf(...) end
+
+function runCallback(name, ...)
+    if __callbackTable__[name] then
+        return __callbackTable__[name](...)
+    elseif __mainObject__ and __mainObject__[name] then
+        return __mainObject__[name](__mainObject__, ...)
+    end
 end
 """
 
@@ -216,6 +269,7 @@ end
 LUA_INIT = r"""
 arg = arg or {}
 dofile(POB_PATH .. "Launch.lua")
+mainObject = mainObject or __mainObject__
 runCallback("OnInit")
 runCallback("OnFrame")
 local startMsg = mainObject and mainObject.promptMsg
@@ -408,24 +462,24 @@ function ImportCharacter(charJson, itemsJson, passivesJson, pinned)
     pcall(function()
         local nItems = 0
         for _ in pairs(build.itemsTab.items) do nItems = nItems + 1 end
-        print("zaimportowane przedmioty: " .. nItems)
+        print("imported items: " .. nItems)
         local sk = build.skillsTab.socketGroupList
-        print("grupy umiejetnosci: " .. #sk .. ", glowna: " .. tostring(build.mainSocketGroup))
+        print("skill groups: " .. #sk .. ", main: " .. tostring(build.mainSocketGroup))
         for i, g in ipairs(sk) do
             local names = {}
             for _, gem in ipairs(g.gemList or {}) do names[#names + 1] = tostring(gem.nameSpec or "?") end
-            print(string.format("  grupa %d%s: %s", i, (i == build.mainSocketGroup) and " (GLOWNA)" or "", table.concat(names, ", ")))
+            print(string.format("  group %d%s: %s", i, (i == build.mainSocketGroup) and " (MAIN)" or "", table.concat(names, ", ")))
         end
         local env = build.calcsTab.mainEnv
         local ms = env and env.player and env.player.mainSkill
         local ge = ms and ms.activeEffect and ms.activeEffect.grantedEffect
-        print("aktywna umiejetnosc: " .. tostring(ge and ge.name))
+        print("active skill: " .. tostring(ge and ge.name))
     end)
     local okPick, errPick = pcall(ChooseSkill, build, pinned)
     if not okPick then print("skill selection error: " .. tostring(errPick)) end
     pcall(function()
         local ms = build.calcsTab.mainEnv.player.mainSkill
-        print("WYBRANA umiejetnosc: " .. tostring(ms.activeEffect.grantedEffect.name))
+        print("SELECTED skill: " .. tostring(ms.activeEffect.grantedEffect.name))
     end)
     return ReadStats(build)
 end
@@ -510,7 +564,7 @@ function RemoveLine(raw, needle)
     return table.concat(out, "\n"), removed
 end
 
-function AnalyzeMods(raw, slotName)
+function AnalyzeModsInner(raw, slotName)
     local dkjson = require("dkjson")
     local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
     if not (build and build.calcsTab and build.calcsTab.mainOutput) then error("No character loaded", 0) end
@@ -537,6 +591,12 @@ function AnalyzeMods(raw, slotName)
     scan(item.explicitModLines, "explicit")
     scan(item.implicitModLines, "implicit")
     return dkjson.encode({ rarity = item.rarity, full = full, mods = mods })
+end
+
+function AnalyzeMods(raw, slotName)
+    local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
+    if not build then error("No character loaded", 0) end
+    return WithSlotActive(build, slotName, function() return AnalyzeModsInner(raw, slotName) end)
 end
 
 function AnalyzeModsSafe(raw, slotName)
@@ -861,6 +921,52 @@ function AnalyzeEquippedSafe(slotName)
     return r
 end
 
+-- Jewels that rebuild the passive tree cannot be compared with a simple item swap.
+local function changesPassiveTree(item)
+    if item.type ~= "Jewel" then return false end
+    local jd = item.jewelData
+    return (item.clusterJewel ~= nil)
+        or (jd ~= nil and (jd.conqueredBy ~= nil or (item.jewelRadiusIndex ~= nil
+            and (jd.intuitiveLeapLike or jd.impossibleEscapeKeystone))))
+end
+
+-- Slots to compare with. "@AUTO" = every slot of the build the item could go into
+-- (flask slots, allocated jewel sockets, abyssal sockets ...), decided by Path of Building itself.
+function ResolveSlots(build, item, slotList)
+    local names = {}
+    if slotList ~= "@AUTO" then
+        for n in slotList:gmatch("[^,]+") do names[#names + 1] = n end
+        return names
+    end
+    local tab = build.itemsTab
+    tab:UpdateSockets()
+    for slotName, slot in pairs(tab.slots) do
+        local shown = slot.shown
+        if type(shown) == "function" then shown = shown() end
+        if tab:IsItemValidForSlot(item, slotName) and not slot.inactive and shown ~= false
+           and (not slot.weaponSet or slot.weaponSet == (tab.activeItemSet.useSecondWeaponSet and 2 or 1)) then
+            names[#names + 1] = slotName
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+-- Flasks only count when their slot is switched on, so switch it on while testing a flask.
+function WithSlotActive(build, slotName, fn)
+    if not slotName:match("^Flask") then return fn() end
+    local slotObj = build.itemsTab.slots[slotName]
+    local set = build.itemsTab.activeItemSet and build.itemsTab.activeItemSet[slotName]
+    local wasSlot, wasSet = slotObj and slotObj.active, set and set.active
+    if slotObj then slotObj.active = true end
+    if set then set.active = true end
+    local ok, a, b = pcall(fn)
+    if slotObj then slotObj.active = wasSlot end
+    if set then set.active = wasSet end
+    if not ok then error(a, 0) end
+    return a, b
+end
+
 function CompareItem(raw, slotList)
     local dkjson = require("dkjson")
     local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
@@ -869,15 +975,25 @@ function CompareItem(raw, slotList)
     end
     raw = raw:gsub("\r", "")
     local item = MakeItem(raw)
+    if changesPassiveTree(item) then
+        error("This jewel changes the passive tree (cluster, timeless or Intuitive Leap-like) and cannot be evaluated yet", 0)
+    end
+    local names = ResolveSlots(build, item, slotList)
+    if #names == 0 then
+        error("No valid slot for this item in your build (for jewels: no allocated jewel socket)", 0)
+    end
     local calcFunc = build.calcsTab:GetMiscCalculator()
     local base = build.calcsTab.mainOutput
     local results = {}
-    for slotName in slotList:gmatch("[^,]+") do
-        local out = calcFunc({ repSlotName = slotName, repItem = item })
+    for _, slotName in ipairs(names) do
+        local out = WithSlotActive(build, slotName, function()
+            return calcFunc({ repSlotName = slotName, repItem = item })
+        end)
         local slot = build.itemsTab.slots[slotName]
         local cur = slot and build.itemsTab.items[slot.selItemId]
         results[#results + 1] = {
-            slot = slotName, equipped = cur and cur.name or nil, item = item.name,
+            slot = slotName, label = slot and slot.label or slotName,
+            equipped = cur and cur.name or nil, item = item.name,
             base = Summ(base), new = Summ(out),
         }
     end
@@ -892,20 +1008,51 @@ end
 """
 
 
+def lua_engine_version():
+    """Version string of the embedded LuaJIT (changes when the 'lupa' package is updated)."""
+    try:
+        return str(LuaRuntime().eval("jit and jit.version or ''"))
+    except Exception:
+        return ""
+
+
 class PoBEngine:
     def __init__(self, core_dir, log=print):
         self.core = os.path.abspath(core_dir)
+        self.mode = ""
+        self.caps = {}
+        self.jit_version = ""
+        has_def = os.path.isfile(os.path.join(self.core, "_SimpleGraphic.def.lua"))
+        last = None
+        for mode in (["official", "legacy"] if has_def else ["legacy"]):
+            try:
+                self._boot(mode, log)
+                self.mode = mode
+                log(f"engine started (host API: {mode})")
+                return
+            except LuaError as e:
+                last = e
+                text = str(e)
+                log(f"start with the '{mode}' host API failed: {text.splitlines()[0] if text else e}")
+                if "unexpected symbol" in text or "expected near" in text:
+                    break    # a syntax problem does not depend on the host API
+        raise PoBError(f"Could not start PoB: {last}")
+
+    def _boot(self, mode, log):
         os.chdir(self.core)   # PoB reads its files relative to this folder
         self.lua = LuaRuntime(unpack_returned_tuples=True, encoding="utf-8")
         g = self.lua.globals()
         g.POB_PATH = self._lua_path(self.core)
         g.print = lambda *a: log(" ".join(str(x) for x in a))
+        self.lua.execute(LUA_COMPAT)
+        self.lua.execute(LUA_HOST_OFFICIAL if mode == "official" else LUA_HOST_LEGACY)
+        self.lua.execute(LUA_INIT)
+        self.lua.execute(LUA_IMPORT)
+        self.jit_version = str(self.lua.eval("jit and jit.version or ''"))
         try:
-            self.lua.execute(LUA_BASE)
-            self.lua.execute(LUA_INIT)
-            self.lua.execute(LUA_IMPORT)
-        except LuaError as e:
-            raise PoBError(f"Could not start PoB: {e}")
+            self.caps = json.loads(self.lua.globals().GetCapsJson())
+        except Exception:
+            self.caps = {}
 
     @staticmethod
     def _lua_path(path):

@@ -1,0 +1,26 @@
+name: Probe LuaJIT syntax support
+
+# Manual run (Actions tab -> "Probe LuaJIT syntax support" -> Run workflow).
+# Builds the current LuaJIT branches and prints which syntax extensions they understand.
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [v2.1, master]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build LuaJIT (${{ matrix.branch }})
+        run: |
+          git clone --depth 1 --branch ${{ matrix.branch }} https://github.com/LuaJIT/LuaJIT.git luajit-src
+          cd luajit-src
+          git log -1 --format='commit %H, %cd'
+          make -j"$(nproc)"
+
+      - name: Probe syntax support
+        run: luajit-src/src/luajit tools/luajit_probe.lua
