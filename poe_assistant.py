@@ -24,7 +24,7 @@ import requests
 import pyperclip
 import customtkinter as ctk
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.1"
 TESTED_POB = "2.68"            # Path of Building version the app was developed against
 USER_AGENT = f"PoEAssistant/{APP_VERSION} (unofficial item comparison tool)"
 
@@ -1422,17 +1422,20 @@ def migrate_old_files():
 
 def run_selftest():
     """For the build scripts/CI: checks that every dependency is present in the (frozen) application."""
-    problems = []
+    problems, info = [], []
     try:
         import customtkinter, requests, pyperclip  # noqa: F401
         import pob_updater  # noqa: F401
         from pob_engine import LuaRuntime
-        assert LuaRuntime().eval("1 + 1") == 2
+        lua = LuaRuntime()
+        assert lua.eval("1 + 1") == 2
+        info.append("luajit=" + str(lua.eval("jit and jit.version or ''")))
+        info.append("safe_navigation=" + str(lua.eval("loadstring('local a = nil local b = a?.x') ~= nil")))
     except Exception:
         problems.append(traceback.format_exc())
     try:
         with open(os.path.join(DATA_DIR, "selftest.txt"), "w", encoding="utf-8") as f:
-            f.write("OK\n" if not problems else "FAILED\n" + "\n".join(problems))
+            f.write(("OK\n" if not problems else "FAILED\n") + "\n".join(info + problems))
     except Exception:
         pass
     return 1 if problems else 0

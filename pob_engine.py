@@ -95,6 +95,8 @@ function loadfile(path)
     local src = f:read("*a")
     f:close()
     if src:sub(1, 3) == "\239\187\191" then src = src:sub(4) end
+    -- newer Path of Building sources start with a "#@" marker line (for its own runtime); turn it into a comment
+    if src:sub(1, 1) == "#" then src = "--" .. src:sub(2) end
     return rawLoadstring(PreprocessSource(src), "@" .. path)
 end
 function dofile(path)

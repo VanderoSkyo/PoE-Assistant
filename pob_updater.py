@@ -32,6 +32,8 @@ KNOWN_GOOD = "v2.68.1"
 REQUIRED = ["Launch.lua", "Modules/Main.lua", "Classes/ImportTab.lua", "Data", "TreeData", "lua/dkjson.lua"]
 # folders of the source tree that the headless engine does not need (saves disk space)
 SKIP_DIRS = ("Export/", "Assets/", "spec/", "tests/")
+# image files are never read by the headless engine (they make up most of the disk space)
+SKIP_EXT = (".png", ".jpg", ".jpeg", ".webp", ".dds", ".gif")
 # what to copy when falling back to a locally installed Path of Building
 LOCAL_COPY = ["Launch.lua", "GameVersions.lua", "LICENSE.md", "manifest.xml",
               "Classes", "Data", "Modules", "TreeData", "lua"]
@@ -212,7 +214,7 @@ class PoBUpdater:
                 target = None
                 if n.startswith(src_prefix):
                     rel = n[len(src_prefix):]
-                    if rel.startswith(SKIP_DIRS):
+                    if rel.startswith(SKIP_DIRS) or rel.lower().endswith(SKIP_EXT):
                         continue
                     target = rel
                 elif lua_prefix and n.startswith(lua_prefix):
