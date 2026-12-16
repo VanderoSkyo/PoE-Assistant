@@ -37,7 +37,6 @@ def main():
     args = ap.parse_args()
 
     out = os.path.abspath(args.out)
-    os.makedirs(out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="lupa_build_")
     try:
         run([sys.executable, "-m", "pip", "download", f"lupa=={args.lupa_version}", "--no-binary", ":all:",
@@ -67,6 +66,7 @@ def main():
         wheels = glob.glob(os.path.join(src, "dist", "*.whl"))
         if not wheels:
             sys.exit("no wheel was produced")
+        os.makedirs(out, exist_ok=True)
         for w in wheels:
             shutil.copy2(w, out)
             print("built:", os.path.join(out, os.path.basename(w)))
