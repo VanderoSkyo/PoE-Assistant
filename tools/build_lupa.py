@@ -9,7 +9,9 @@ Usage:  python tools/build_lupa.py [--out wheelhouse] [--lupa-version 2.8] [--br
 Needs:  git, a C compiler (MSVC on Windows), setuptools + wheel, and internet access.
 """
 import argparse
+import collections
 import glob
+import json
 import os
 import shutil
 import stat
@@ -17,11 +19,41 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
+
+
+def _annotation(text):
+    """GitHub Actions workflow-command escaping (so the message shows up in the run's Annotations)."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def run(cmd, **kw):
+    """Runs a command, streams its output and - on failure - prints the last lines as a GitHub annotation."""
     print("+", " ".join(cmd), flush=True)
-    subprocess.run(cmd, check=True, **kw)
+    tail = collections.deque(maxlen=45)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace", **kw)
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+        tail.append(line.rstrip())
+    if proc.wait() != 0:
+        message = f"Command failed ({proc.returncode}): {' '.join(cmd)}\n" + "\n".join(tail)
+        print("::error title=lupa build failed::" + _annotation(message[-3500:]), flush=True)
+        sys.exit(1)
+
+
+def download_sdist(version, dest):
+    """Downloads lupa's source distribution straight from PyPI.
+    (pip would first try to build lupa's build dependencies, e.g. Cython, from source - not needed here.)"""
+    with urllib.request.urlopen(f"https://pypi.org/pypi/lupa/{version}/json", timeout=60) as response:
+        data = json.load(response)
+    for item in data["urls"]:
+        if item["packagetype"] == "sdist":
+            path = os.path.join(dest, item["filename"])
+            print("downloading", item["url"], flush=True)
+            urllib.request.urlretrieve(item["url"], path)
+            return path
+    sys.exit(f"no source distribution found for lupa {version}")
 
 
 def _force_remove(func, path, _exc):
@@ -37,11 +69,9 @@ def main():
     args = ap.parse_args()
 
     out = os.path.abspath(args.out)
-    work = tempfile.mkdtemp(prefix="lupa_build_")
+    work = tempfile.mkdtemp(prefix="lb", dir=os.environ.get("RUNNER_TEMP") or None)   # keep paths short (MSVC)
     try:
-        run([sys.executable, "-m", "pip", "download", f"lupa=={args.lupa_version}", "--no-binary", ":all:",
-             "--no-deps", "-d", work])
-        sdist = glob.glob(os.path.join(work, "lupa-*.tar.gz"))[0]
+        sdist = download_sdist(args.lupa_version, work)
         with tarfile.open(sdist) as tar:
             tar.extractall(work)
         src = [d for d in glob.glob(os.path.join(work, "lupa-*")) if os.path.isdir(d)][0]
@@ -54,7 +84,7 @@ def main():
 
         # ... and replace its sources with a fresh checkout of the LuaJIT branch
         fresh = os.path.join(work, "luajit-src")
-        run(["git", "clone", "--depth", "1", "--branch", args.branch, "https://github.com/LuaJIT/LuaJIT.git", fresh])
+        run(["git", "-c", "core.autocrlf=false", "clone", "--depth", "1", "--branch", args.branch, "https://github.com/LuaJIT/LuaJIT.git", fresh])
         stamp = subprocess.check_output(["git", "-C", fresh, "log", "-1", "--format=%ct"], text=True).strip()
         shutil.rmtree(os.path.join(fresh, ".git"), onerror=_force_remove)
         shutil.rmtree(os.path.join(third, "luajit21"), onerror=_force_remove)
