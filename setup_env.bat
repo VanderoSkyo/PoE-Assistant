@@ -51,7 +51,8 @@ exit /b 0
 ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul 2>nul
 rem lupa must come as a ready-made wheel (no compiler on the user's PC); the other packages are pure Python
 ".venv\Scripts\python.exe" -m pip install --only-binary lupa -r requirements.txt
-exit /b %errorlevel%
+if errorlevel 1 exit /b 1
+exit /b 0
 
 :clean_fail
 if exist ".venv" rmdir /s /q ".venv"

@@ -13,16 +13,22 @@ Path of Building Community is MIT licensed (see THIRD_PARTY_NOTICES.md); its LIC
 copied next to the extracted files.
 """
 import os
+import re
 import shutil
 import tempfile
+import threading
 import time
+import urllib.parse
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import requests
 
 REPO = "PathOfBuildingCommunity/PathOfBuilding"
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 TAG_ZIP_URL = f"https://api.github.com/repos/{REPO}/zipball/" + "{tag}"
+TREE_URL = f"https://api.github.com/repos/{REPO}/git/trees/" + "{tag}?recursive=1"
+RAW_URL = f"https://raw.githubusercontent.com/{REPO}/" + "{tag}/{path}"
 
 # Version the app was developed and tested with. Used as a fallback when the newest
 # release turns out to be incompatible (Path of Building sometimes adds new Lua syntax).
@@ -34,6 +40,9 @@ REQUIRED = ["Launch.lua", "Modules/Main.lua", "Classes/ImportTab.lua", "Data", "
 SKIP_DIRS = ("Export/", "Assets/", "spec/", "tests/")
 # image files are never read by the headless engine (they make up most of the disk space)
 SKIP_EXT = (".png", ".jpg", ".jpeg", ".webp", ".dds", ".gif")
+# Timeless jewel lookup tables (~170 MB of compressed data). Path of Building decompresses them with a host function
+# that does nothing in headless mode, and the app does not evaluate timeless jewels, so they are not needed.
+SKIP_RE = re.compile(r"(^|/)Data/TimelessJewelData/.*\.zip\.part\d+$")
 # what to copy when falling back to a locally installed Path of Building
 LOCAL_COPY = ["Launch.lua", "GameVersions.lua", "LICENSE.md", "manifest.xml",
               "Classes", "Data", "Modules", "TreeData", "lua"]
@@ -177,6 +186,12 @@ class PoBUpdater:
 
     # ------------------------------------------------------------ install
     def download_and_install(self, tag, url):
+        try:
+            self.install_light(tag)
+            return
+        except Exception as e:
+            self.log(f"light install failed ({e}); falling back to the full release archive")
+            self.progress("Falling back to the full archive (large download)...")
         parent = os.path.dirname(self.core)
         os.makedirs(parent, exist_ok=True)
         work = tempfile.mkdtemp(prefix="pob_update_", dir=parent)
@@ -196,31 +211,47 @@ class PoBUpdater:
 
     @staticmethod
     def _shallowest(names, suffix):
-        found = [n for n in names if n.endswith(suffix)]
+        found = [n for n in names if n == suffix or n.endswith("/" + suffix)]
         return min(found, key=lambda n: n.count("/")) if found else None
+
+    @staticmethod
+    def _prefixes(names):
+        """Locates the source tree (folder with Launch.lua) and the Lua helper libraries inside a list of repo paths."""
+        launch = PoBUpdater._shallowest(names, "Launch.lua")
+        dkjson = PoBUpdater._shallowest(names, "lua/dkjson.lua")
+        if not launch:
+            raise PoBUpdateError("Launch.lua not found in the archive")
+        src_prefix = launch[:-len("Launch.lua")]
+        lua_prefix = dkjson[:-len("dkjson.lua")] if dkjson else None
+        return src_prefix, lua_prefix
+
+    @staticmethod
+    def _map_path(name, src_prefix, lua_prefix):
+        """Maps a path in the repository/archive to its place inside pob_core (None = not needed)."""
+        target = None
+        if name.startswith(src_prefix):
+            rel = name[len(src_prefix):]
+            if rel.startswith(SKIP_DIRS) or rel.lower().endswith(SKIP_EXT):
+                return None
+            target = rel
+        elif lua_prefix and name.startswith(lua_prefix):
+            target = "lua/" + name[len(lua_prefix):]
+        else:
+            parts = name.split("/")
+            if parts[-1] in ("LICENSE.md", "manifest.xml") and len(parts) <= 2:
+                target = parts[-1]
+        if not target or SKIP_RE.search(target):
+            return None
+        return target
 
     def extract(self, zip_path, dest):
         """Extracts the source tree (src/) and the Lua helper libraries (runtime/lua) into dest."""
         with zipfile.ZipFile(zip_path) as z:
             names = [n for n in z.namelist() if not n.endswith("/")]
-            launch = self._shallowest(names, "/Launch.lua")
-            dkjson = self._shallowest(names, "/lua/dkjson.lua")
-            if not launch:
-                raise PoBUpdateError("Launch.lua not found in the archive")
-            src_prefix = launch[:-len("Launch.lua")]
-            lua_prefix = dkjson[:-len("dkjson.lua")] if dkjson else None
+            src_prefix, lua_prefix = self._prefixes(names)
             root = os.path.abspath(dest)
             for n in names:
-                target = None
-                if n.startswith(src_prefix):
-                    rel = n[len(src_prefix):]
-                    if rel.startswith(SKIP_DIRS) or rel.lower().endswith(SKIP_EXT):
-                        continue
-                    target = rel
-                elif lua_prefix and n.startswith(lua_prefix):
-                    target = "lua/" + n[len(lua_prefix):]
-                elif n.count("/") == 1 and n.endswith(("/LICENSE.md", "/manifest.xml")):
-                    target = n.split("/")[1]
+                target = self._map_path(n, src_prefix, lua_prefix)
                 if not target:
                     continue
                 out = os.path.abspath(os.path.join(dest, *target.split("/")))
@@ -229,6 +260,81 @@ class PoBUpdater:
                 os.makedirs(os.path.dirname(out), exist_ok=True)
                 with z.open(n) as src, open(out, "wb") as dst:
                     shutil.copyfileobj(src, dst)
+
+    # ------------------------------------------------------------ light install (only the needed files)
+    def tree_paths(self, tag):
+        """All files of a release as [(path, size)] - one GitHub API request."""
+        r = requests.get(TREE_URL.format(tag=urllib.parse.quote(tag)),
+                         headers={"User-Agent": self.ua, "Accept": "application/vnd.github+json"}, timeout=30)
+        if r.status_code != 200:
+            raise PoBUpdateError(f"GitHub returned HTTP {r.status_code} for the file list")
+        data = r.json()
+        if data.get("truncated"):
+            raise PoBUpdateError("the file list is incomplete")
+        return [(e["path"], int(e.get("size") or 0)) for e in data["tree"] if e["type"] == "blob"]
+
+    def _fetch_file(self, tag, path, size, dest_path):
+        url = RAW_URL.format(tag=urllib.parse.quote(tag), path=urllib.parse.quote(path))
+        last = None
+        for attempt in range(4):
+            try:
+                r = requests.get(url, headers={"User-Agent": self.ua}, timeout=60)
+                if r.status_code == 200 and (not size or len(r.content) == size):
+                    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+                    with open(dest_path, "wb") as f:
+                        f.write(r.content)
+                    return len(r.content)
+                last = f"HTTP {r.status_code}, {len(r.content)} of {size} bytes"
+            except requests.RequestException as e:
+                last = str(e)
+            time.sleep(1.5 * (attempt + 1))
+        raise PoBUpdateError(f"could not download {path}: {last}")
+
+    def install_light(self, tag, paths=None, workers=8):
+        """Downloads only the files the engine needs (~200 MB uncompressed, ~20 MB on the wire)
+        instead of the 660 MB release archive."""
+        paths = paths if paths is not None else self.tree_paths(tag)
+        names = [p for p, _ in paths]
+        src_prefix, lua_prefix = self._prefixes(names)
+        plan = []
+        for path, size in paths:
+            target = self._map_path(path, src_prefix, lua_prefix)
+            if target:
+                plan.append((path, size, target))
+        if not plan:
+            raise PoBUpdateError("nothing to download")
+
+        parent = os.path.dirname(self.core)
+        os.makedirs(parent, exist_ok=True)
+        work = tempfile.mkdtemp(prefix="pob_update_", dir=parent)
+        try:
+            new_core = os.path.join(work, "core")
+            total = sum(size for _, size, _ in plan) or 1
+            state = {"done": 0, "last": 0.0}
+            lock = threading.Lock()
+
+            def job(item):
+                path, size, target = item
+                dest = os.path.abspath(os.path.join(new_core, *target.split("/")))
+                n = self._fetch_file(tag, path, size, dest)
+                with lock:
+                    state["done"] += n
+                    if time.time() - state["last"] > 0.5:
+                        state["last"] = time.time()
+                        self.progress(f"Downloading Path of Building {tag}... "
+                                      f"{state['done'] / 1e6:.0f} / {total / 1e6:.0f} MB")
+
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [pool.submit(job, item) for item in plan]
+                for fut in as_completed(futures):
+                    fut.result()                    # re-raises the first failure
+            if not self.is_complete(new_core):
+                raise PoBUpdateError("the downloaded files are incomplete")
+            with open(os.path.join(new_core, ".pob_version"), "w", encoding="utf-8") as f:
+                f.write(tag)
+            self._swap(new_core)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def _swap(self, new_core):
         self._leave_core()
