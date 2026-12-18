@@ -18,30 +18,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up the MSVC compiler
-        uses: ilammy/msvc-dev-cmd@v1
-
-      - name: Build lupa with the current LuaJIT
-        # Newer Path of Building releases need LuaJIT syntax extensions that PyPI's lupa does not have yet.
-        # If this step fails, the next one falls back to the lupa wheel from PyPI.
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-          python tools/build_lupa.py --out wheelhouse
-
       - name: Install dependencies
-        shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          pip install requests pyperclip customtkinter pyinstaller
-          if (Test-Path "wheelhouse/*.whl") {
-            Write-Host "Using the lupa wheel built with the current LuaJIT"
-            pip install --no-index --find-links wheelhouse lupa
-          } else {
-            Write-Host "Custom lupa build not available - using lupa from PyPI"
-            pip install --only-binary lupa lupa
-          }
+          pip install --only-binary lupa -r requirements.txt pyinstaller
 
       - name: Build with PyInstaller
         run: pyinstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater poe_assistant.py

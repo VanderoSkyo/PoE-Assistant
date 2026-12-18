@@ -1,5 +1,6 @@
 """
-Builds a 'lupa' wheel that bundles the CURRENT LuaJIT (v2.1 branch).
+Developer fallback (not used by the installers any more - lupa >= 2.9 already bundles a recent LuaJIT):
+builds a 'lupa' wheel that bundles the CURRENT LuaJIT (v2.1 branch).
 
 Why: the 'lupa' package on PyPI ships a LuaJIT snapshot from the day it was released. Newer Path of Building
 releases use LuaJIT syntax extensions (+=, ?., ??, continue ...) that only recent LuaJIT builds understand.
@@ -91,6 +92,7 @@ def main():
         shutil.copytree(fresh, os.path.join(third, "luajit21"))
         with open(os.path.join(third, "luajit21", ".relver"), "w") as f:   # becomes the 2.1.<stamp> version string
             f.write(stamp + "\n")
+
 
         run([sys.executable, "setup.py", "bdist_wheel", "--use-bundle"], cwd=src)
         wheels = glob.glob(os.path.join(src, "dist", "*.whl"))

@@ -24,7 +24,7 @@ import requests
 import pyperclip
 import customtkinter as ctk
 
-APP_VERSION = "0.2.1"
+APP_VERSION = "0.2.0"
 TESTED_POB = "2.68"            # Path of Building version the app was developed against
 USER_AGENT = f"PoEAssistant/{APP_VERSION} (unofficial item comparison tool)"
 
@@ -547,7 +547,8 @@ class EngineWorker(threading.Thread):
                     raise
                 info = {"updated": False, "version": updater.local_version() or "previous"}
                 self.engine = self.start_engine()
-            self.results.put(("engine_ready", info.get("version")))
+            self.results.put(("engine_ready", {"pob": info.get("version"), "jit": self.engine.jit_version,
+                                               "caps": self.engine.caps, "mode": self.engine.mode}))
         except Exception as e:
             log("Path of Building failed to start:\n" + traceback.format_exc())
             self.results.put(("fatal", f"PoB failed to start: {str(e)[:200]}"))
@@ -831,6 +832,7 @@ class App:
         self.current_char = None
         self.skill_map = {}
         self.skill_names = {}
+        self.engine_info = {}
         self.syncing = False
         self.engine_ready = False
         self.settings_open = False
@@ -1021,6 +1023,9 @@ class App:
         self.entry_account.pack(pady=(2, 4))
         ctk.CTkButton(self.settings_frame, text="Save and load characters", font=(FONT, 10, "bold"), height=24,
                       fg_color="#16a34a", hover_color="#15803d", command=self.change_account).pack(pady=(0, 6))
+        self.lbl_versions = self.label(self.settings_frame, "Path of Building: loading...", 8, color=MUTED,
+                                       wraplength=440, justify="left")
+        self.lbl_versions.pack(pady=(0, 2), padx=8)
         self.label(self.settings_frame, f"v{APP_VERSION}  ·  data folder: {DATA_DIR}", 8, color=MUTED,
                    wraplength=440, justify="left").pack(pady=(0, 6), padx=8)
         self.auto_var = tk.BooleanVar(value=self.cfg.get("auto_compare", True))
@@ -1309,9 +1314,18 @@ class App:
             self.set_status(data, MUTED)
         elif kind == "engine_ready":
             self.engine_ready = True
-            ver = (data or "").lstrip("v")
-            if ver and ver[:1].isdigit() and not ver.startswith(TESTED_POB):
-                self.set_status(f"PoB {ver} ready (app tested with {TESTED_POB}) - report issues if numbers look off.", WARN)
+            self.engine_info = data
+            ver = (data.get("pob") or "").lstrip("v")
+            ext = bool(data.get("caps", {}).get("safe_nav"))
+            self.lbl_versions.configure(
+                text=f"Path of Building {ver or 'unknown'}  ·  {data.get('jit') or 'LuaJIT ?'}  ·  "
+                     f"syntax extensions: {'yes' if ext else 'NO - update lupa'}",
+                text_color=MUTED if ext else WARN)
+            if not ext:
+                self.set_status("The embedded Lua engine is outdated - run update_libraries.bat (newest Path of "
+                                "Building versions need it).", WARN)
+            elif ver and ver[:1].isdigit() and not ver.startswith(TESTED_POB):
+                self.set_status(f"PoB {ver} ready (app developed with {TESTED_POB}) - report issues if numbers look off.", MUTED)
             else:
                 self.set_status(f"PoB ready ({ver or 'unknown version'}).", MUTED)
             self.start_sync()
@@ -1360,7 +1374,8 @@ class App:
             if self.stats_win.visible:
                 self.request_sidebar()
         elif kind == "sidebar":
-            self.stats_win.set_lines(data, self.current_char or "")
+            pob = (getattr(self, "engine_info", {}) or {}).get("pob") or ""
+            self.stats_win.set_lines(data, f"{self.current_char or ''} · PoB {pob}".strip(" ·"))
         elif kind == "compared":
             self.show_evaluation(data)
             self.set_status(f"{self.current_char} · {time.strftime('%H:%M:%S')}", MUTED)
