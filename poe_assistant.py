@@ -24,6 +24,9 @@ import requests
 import pyperclip
 import customtkinter as ctk
 
+import build_health
+import map_safety
+
 APP_VERSION = "0.2.0"
 TESTED_POB = "2.68"            # Path of Building version the app was developed against
 USER_AGENT = f"PoEAssistant/{APP_VERSION} (unofficial item comparison tool)"
@@ -559,6 +562,24 @@ class EngineWorker(threading.Thread):
             try:
                 if kind == "sync":
                     self.results.put(("synced", self.do_sync(*payload)))
+                elif kind == "equipment":
+                    self.results.put(("equipment", self.engine.equipment()))
+                elif kind == "flask":
+                    self.results.put(("stats", self.engine.set_flask_active(*payload)))
+                elif kind == "config":
+                    self.results.put(("stats", self.engine.set_config(payload)))
+                elif kind == "health":
+                    self.results.put(("health", build_health.assess(self.engine.health())))
+                elif kind == "weights":
+                    try:
+                        rows = self.engine.weights("Ring 2")
+                    except Exception:
+                        rows = self.engine.weights("Ring 1")
+                    self.results.put(("weights", rows))
+                elif kind == "map":
+                    verdict, findings, unrated = map_safety.assess_map(payload, self.engine.health())
+                    self.results.put(("map", {"info": payload, "verdict": verdict, "findings": findings,
+                                              "unrated": unrated}))
                 elif kind == "scan":
                     stats = self.engine.scan_skills()
                     info = self.engine.skills()
@@ -588,7 +609,7 @@ class EngineWorker(threading.Thread):
                 log(f"blad zadania '{kind}':\n" + traceback.format_exc())
                 self.results.put(("error", (kind, str(e).splitlines()[0][:200] if str(e) else "error")))
 
-    def do_sync(self, account, char, pinned=""):
+    def do_sync(self, account, char, pinned="", settings=None):
         acc = urllib.parse.quote(account)
         name = urllib.parse.quote(char["name"])
 
@@ -600,6 +621,14 @@ class EngineWorker(threading.Thread):
         passives_json = http_text(url("get-passive-skills"))
         stats = self.engine.import_character(char, items_json, passives_json, pinned)
         info = self.engine.skills()
+        settings = settings or {}
+        try:
+            if settings.get("config"):
+                stats = self.engine.set_config(settings["config"])
+            for slot, active in (settings.get("flasks") or {}).items():
+                stats = self.engine.set_flask_active(slot, active)
+        except Exception:
+            log("applying the remembered settings failed:\n" + traceback.format_exc())
         return {"char": char["name"], "stats": stats, "skills": info["skills"], "current": info["current"]}
 
 
@@ -614,6 +643,262 @@ def fmt_res(capped, total):
 
 def delta_color(v, eps=EPS):
     return GOOD if v > eps else BAD if v < -eps else MUTED
+
+
+GEAR_ORDER = ["Weapon 1", "Weapon 2", "Helmet", "Body Armour", "Gloves", "Boots", "Belt", "Amulet", "Ring 1", "Ring 2"]
+RARITY_COLORS = {"UNIQUE": "#e07b39", "RARE": "#f2e46e", "MAGIC": "#8f9bff", "NORMAL": "#d0d0d0", "RELIC": "#60c060"}
+LEVEL_COLORS = {"bad": BAD, "warn": WARN, "info": "#60a5fa", "ok": GOOD}
+CONFIG_SWITCHES = [
+    ("usePowerCharges", "Power charges"), ("useFrenzyCharges", "Frenzy charges"),
+    ("useEnduranceCharges", "Endurance charges"), ("buffOnslaught", "Onslaught"),
+    ("buffFortification", "Fortification"), ("buffArcaneSurge", "Arcane Surge"),
+    ("conditionLeeching", "You are leeching"), ("conditionEnemyShocked", "Enemy is shocked"),
+]
+ENEMY_TYPES = ["None", "Boss", "Pinnacle", "Uber"]
+PRESETS = {"Mapping (no boss)": "None", "Pinnacle boss": "Pinnacle", "Uber boss": "Uber"}
+
+
+class CharacterWindow:
+    """Equipment (with flask switches), Path of Building configuration, build health, stat weights and map check."""
+    W, H = 600, 700
+
+    def __init__(self, app):
+        self.app = app
+        self.visible = False
+        self.target_map = {}
+        self.cfg_vars = {}
+        self.win = ctk.CTkToplevel(app.root, fg_color=BG)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", 0.96)
+        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
+        bar.pack(fill="x", padx=6, pady=(6, 4))
+        self.title = ctk.CTkLabel(bar, text="Character", font=(FONT, 11, "bold"), text_color=ACCENT)
+        self.title.pack(side="left", padx=10, pady=4)
+        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
+                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
+        for w in (bar, self.title):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+
+        self.tabs = ctk.CTkTabview(frame, fg_color=PANEL, height=620)
+        self.tabs.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        t_eq, t_cfg = self.tabs.add("Equipment"), self.tabs.add("Config")
+        t_health, t_w, t_map = self.tabs.add("Health"), self.tabs.add("Weights"), self.tabs.add("Map")
+
+        # --- Equipment
+        top = ctk.CTkFrame(t_eq, fg_color="transparent")
+        top.pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(top, text="Compare new items against:", font=(FONT, 10), text_color=MUTED).pack(side="left", padx=(4, 6))
+        self.target_menu = ctk.CTkOptionMenu(top, values=["Auto (best slot)"], height=22, font=(FONT, 10), width=190,
+                                             fg_color=BG, button_color=LINE, button_hover_color="#3a4150",
+                                             dropdown_fg_color=PANEL, command=self._on_target)
+        self.target_menu.pack(side="left")
+        ctk.CTkButton(top, text="Refresh", width=60, height=22, font=(FONT, 10), fg_color=BG, hover_color=LINE,
+                      text_color=MUTED, command=lambda: app.refresh_character_tabs(True)).pack(side="right", padx=4)
+        self.eq_frame = ctk.CTkScrollableFrame(t_eq, fg_color=BG)
+        self.eq_frame.pack(fill="both", expand=True)
+
+        # --- Config
+        c = ctk.CTkFrame(t_cfg, fg_color="transparent")
+        c.pack(fill="both", expand=True, padx=6, pady=4)
+        ctk.CTkLabel(c, text="These are Path of Building's own configuration options. They change how DPS and EHP are "
+                             "calculated, so numbers match your situation. Remembered per character.",
+                     font=(FONT, 10), text_color=MUTED, wraplength=520, justify="left").pack(anchor="w", pady=(0, 8))
+        row = ctk.CTkFrame(c, fg_color="transparent")
+        row.pack(fill="x", pady=2)
+        ctk.CTkLabel(row, text="Enemy", font=(FONT, 11, "bold"), text_color=TEXT, width=70, anchor="w").pack(side="left")
+        self.enemy_menu = ctk.CTkOptionMenu(row, values=ENEMY_TYPES, height=24, font=(FONT, 11), width=150, fg_color=BG,
+                                            button_color=LINE, button_hover_color="#3a4150", dropdown_fg_color=PANEL,
+                                            command=lambda _v: app.on_config_change())
+        self.enemy_menu.set("Pinnacle")
+        self.enemy_menu.pack(side="left")
+        pr = ctk.CTkFrame(c, fg_color="transparent")
+        pr.pack(fill="x", pady=(6, 4))
+        ctk.CTkLabel(pr, text="Presets", font=(FONT, 10), text_color=MUTED, width=70, anchor="w").pack(side="left")
+        for label, enemy in PRESETS.items():
+            ctk.CTkButton(pr, text=label, height=24, font=(FONT, 10), fg_color=BG, hover_color=LINE, text_color=TEXT,
+                          command=lambda e=enemy: self._preset(e)).pack(side="left", padx=3)
+        sw = ctk.CTkFrame(c, fg_color=BG, corner_radius=8)
+        sw.pack(fill="x", pady=(8, 4))
+        for i, (var, label) in enumerate(CONFIG_SWITCHES):
+            v = tk.BooleanVar(value=False)
+            self.cfg_vars[var] = v
+            ctk.CTkSwitch(sw, text=label, variable=v, font=(FONT, 11), command=app.on_config_change).grid(
+                row=i // 2, column=i % 2, sticky="w", padx=16, pady=6)
+
+        # --- Health / Weights / Map: read-only text boxes
+        self.health_box = self._text_tab(t_health)
+        wtop = ctk.CTkFrame(t_w, fg_color="transparent")
+        wtop.pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(wtop, text="What is worth looking for on a new item - typical rolls tested on an empty ring slot.",
+                     font=(FONT, 10), text_color=MUTED, wraplength=430, justify="left").pack(side="left", padx=4)
+        ctk.CTkButton(wtop, text="Recalculate", width=80, height=22, font=(FONT, 10), fg_color=BG, hover_color=LINE,
+                      text_color=TEXT, command=lambda: app.worker.tasks.put(("weights", None))).pack(side="right", padx=4)
+        self.weights_box = self._text_tab(t_w)
+        self.map_box = self._text_tab(t_map)
+        self._write(self.map_box, [("Copy a map in game (Ctrl+C over the map) and it is rated here for your build.\n", "mut")])
+
+    # ---- helpers
+    def _text_tab(self, parent):
+        box = ctk.CTkTextbox(parent, font=(FONT, 11), fg_color=BG, text_color=TEXT, wrap="word", border_width=0)
+        box.pack(fill="both", expand=True)
+        for tag, color in (("t", TEXT), ("h", ACCENT), ("mut", MUTED), ("good", GOOD), ("bad", BAD), ("warn", WARN),
+                           ("info", LEVEL_COLORS["info"]), ("ok", GOOD)):
+            box.tag_config(tag, foreground=color)
+        box.configure(state="disabled")
+        return box
+
+    @staticmethod
+    def _write(box, rows):
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        for text, tag in rows:
+            box.insert("end", text, tag)
+        box.configure(state="disabled")
+
+    def _start_drag(self, e):
+        self._dx, self._dy = e.x, e.y
+
+    def _do_drag(self, e):
+        self.win.geometry(f"+{self.win.winfo_x() + e.x - self._dx}+{self.win.winfo_y() + e.y - self._dy}")
+
+    def show(self, tab=None):
+        if tab:
+            self.tabs.set(tab)
+        if not self.visible:
+            root = self.app.root
+            x = root.winfo_x() - self.W - 6
+            if x < 0:
+                x = max(10, root.winfo_x() + root.winfo_width() + 6)
+            self.win.geometry(f"{self.W}x{self.H}+{x}+{root.winfo_y() + 30}")
+            self.win.deiconify()
+            self.visible = True
+        self.win.lift()
+
+    def hide(self):
+        self.win.withdraw()
+        self.visible = False
+
+    # ---- config tab
+    def get_config_values(self):
+        values = {"enemyIsBoss": self.enemy_menu.get()}
+        for var, v in self.cfg_vars.items():
+            values[var] = bool(v.get())
+        return values
+
+    def load_config_controls(self, settings):
+        cfg = (settings or {}).get("config") or {}
+        self.enemy_menu.set(cfg.get("enemyIsBoss", "Pinnacle"))
+        for var, v in self.cfg_vars.items():
+            v.set(bool(cfg.get(var, False)))
+
+    def _preset(self, enemy):
+        self.enemy_menu.set(enemy)
+        self.app.on_config_change()
+
+    # ---- equipment tab
+    def _on_target(self, choice):
+        self.app.compare_target = self.target_map.get(choice)
+
+    def set_equipment(self, slots):
+        for w in self.eq_frame.winfo_children():
+            w.destroy()
+        by = {s["slot"]: s for s in slots}
+        gear = [by[n] for n in GEAR_ORDER if n in by]
+        flasks = [s for s in slots if s["slot"].startswith("Flask") and s.get("name")]
+        jewels = [s for s in slots if s.get("name") and (s["slot"].startswith("Jewel") or "Abyssal" in s["slot"])]
+        scored = sorted([s for s in gear if s.get("name")], key=lambda s: s.get("dps_pct", 0) + s.get("ehp_pct", 0))
+        weakest = {s["slot"] for s in scored[:2]}
+
+        # compare-target menu
+        self.target_map = {"Auto (best slot)": None}
+        for s in gear + flasks:
+            self.target_map[f"{s['label']}" + (f" - {s['name'][:22]}" if s.get("name") else "")] = s["slot"]
+        current = next((k for k, v in self.target_map.items() if v == self.app.compare_target), "Auto (best slot)")
+        self.target_menu.configure(values=list(self.target_map))
+        self.target_menu.set(current)
+
+        self._section("GEAR  -  contribution = how much the build loses without the item")
+        for s in gear:
+            self._row(s, s["slot"] in weakest)
+        if flasks:
+            self._section("FLASKS  -  switch them on or off to see what they give you")
+            for s in flasks:
+                self._row(s, False)
+        if jewels:
+            self._section("JEWELS")
+            for s in jewels:
+                self._row(s, False)
+
+    def _section(self, text):
+        ctk.CTkLabel(self.eq_frame, text=text, font=(FONT, 9, "bold"), text_color=MUTED, anchor="w").pack(
+            fill="x", padx=4, pady=(8, 2))
+
+    def _row(self, s, weak):
+        row = ctk.CTkFrame(self.eq_frame, fg_color=PANEL, corner_radius=6)
+        row.pack(fill="x", padx=2, pady=2)
+        ctk.CTkLabel(row, text=s["label"], width=86, anchor="w", font=(FONT, 10), text_color=MUTED).pack(
+            side="left", padx=(8, 2), pady=5)
+        has = bool(s.get("name"))
+        color = RARITY_COLORS.get(s.get("rarity"), TEXT) if has else MUTED
+        ctk.CTkLabel(row, text=(s["name"][:30] if has else "(empty)"), anchor="w", font=(FONT, 11, "bold"),
+                     text_color=color).pack(side="left", padx=4)
+        if "active" in s and has:
+            var = tk.BooleanVar(value=bool(s["active"]))
+            ctk.CTkSwitch(row, text="", width=42, variable=var,
+                          command=lambda slot=s["slot"], v=var: self.app.on_flask_toggle(slot, v.get())).pack(
+                side="right", padx=(4, 8))
+        if has and "dps_pct" in s:
+            dps = round(s.get("dps_pct", 0), 1) + 0.0      # + 0.0 turns -0.0 into 0.0
+            ehp = round(s.get("ehp_pct", 0), 1) + 0.0
+            text = f"DPS {dps:+.1f}%   EHP {ehp:+.1f}%" + ("   ← weakest" if weak else "")
+            ctk.CTkLabel(row, text=text, font=(FONT, 10), text_color=WARN if weak else MUTED).pack(side="right", padx=6)
+
+    # ---- health / weights / map tabs
+    def set_health(self, findings):
+        rows = []
+        for f in findings:
+            rows.append(("● ", f["level"]))
+            rows.append((f["title"] + "\n", "t"))
+            if f.get("detail"):
+                rows.append(("    " + f["detail"] + "\n", "mut"))
+        if not rows:
+            rows = [("No data yet.\n", "mut")]
+        self._write(self.health_box, rows)
+
+    def set_weights(self, items):
+        ranked = sorted(items, key=lambda r: -(r["dps_pct"] + r["ehp_pct"]))
+        rows = [("Best value for your build (one typical roll each):\n\n", "h")]
+        for r in ranked[:14]:
+            if r["dps_pct"] + r["ehp_pct"] < 0.05:
+                continue
+            rows.append((f"{r['line']}\n", "t"))
+            rows.append((f"    DPS {r['dps_pct']:+.2f}%   EHP {r['ehp_pct']:+.2f}%\n", "good"))
+        useless = [r["line"] for r in ranked if abs(r["dps_pct"]) + abs(r["ehp_pct"]) < 0.05]
+        if useless:
+            rows.append(("\nNo effect on this build right now:\n", "h"))
+            rows.append(("; ".join(useless[:12]) + "\n", "mut"))
+        self._write(self.weights_box, rows)
+
+    def set_map(self, data):
+        info, verdict = data["info"], data["verdict"]
+        tag = {"DANGEROUS": "bad", "CAUTION": "warn", "SAFE": "good"}[verdict]
+        rows = [(f"{info['name'] or 'Map'}", "h"), (f"   tier {info['tier'] or '?'}\n", "mut"), (verdict, tag)]
+        if data["unrated"]:
+            rows.append((f"   ({len(data['unrated'])} modifier(s) not rated - read them below)", "warn"))
+        rows.append(("\n\n", "t"))
+        for f in data["findings"]:
+            rows.append(("● ", f["level"]))
+            rows.append((f["mod"] + "\n", "t"))
+            rows.append(("    " + (f["detail"] or f["title"]) + "\n", "mut"))
+        if data["unrated"]:
+            rows.append(("\nNot rated (unknown modifiers):\n", "h"))
+            rows.append(("\n".join(data["unrated"]) + "\n", "mut"))
+        self._write(self.map_box, rows)
 
 
 class CompareWindow:
@@ -857,6 +1142,8 @@ class App:
         self.build_ui()
         self.stats_win = StatsWindow(self)
         self.compare_win = CompareWindow(self)
+        self.char_win = CharacterWindow(self)
+        self.compare_target = None
         self.resize()
         self.worker.start()
         self.set_status("Loading Path of Building and character list...", MUTED)
@@ -929,8 +1216,9 @@ class App:
             dropdown_fg_color=PANEL)
         self.char_menu.pack(side="left", padx=4, pady=4)
         for text, cmd, hover in (("✕", self.close, "#7f1d1d"), ("≡", self.toggle_settings, LINE),
-                                 ("↻", self.start_sync, LINE), ("Stats", self.toggle_stats, LINE)):
-            ctk.CTkButton(top, text=text, width=46 if len(text) > 1 else 28, height=24, fg_color=BG, hover_color=hover,
+                                 ("↻", self.start_sync, LINE), ("Stats", self.toggle_stats, LINE),
+                                 ("Character", self.toggle_character, LINE)):
+            ctk.CTkButton(top, text=text, width=28 if len(text) == 1 else 8 * len(text) + 12, height=24, fg_color=BG, hover_color=hover,
                           text_color=MUTED, font=(FONT, 12), command=cmd).pack(side="right", padx=2)
 
         # statystyki
@@ -1051,12 +1339,57 @@ class App:
 
     def close(self):
         self.save_config()
-        for w in (self.stats_win, self.compare_win):
+        for w in (self.stats_win, self.compare_win, self.char_win):
             try:
                 w.win.destroy()
             except Exception:
                 pass
         self.root.destroy()
+
+    # --- Character window: equipment, config, health, weights, map
+    def char_settings(self):
+        store = self.cfg.setdefault("char_settings", {})
+        return store.setdefault(self.current_char or "", {"config": {}, "flasks": {}})
+
+    def toggle_character(self):
+        if self.char_win.visible:
+            self.char_win.hide()
+        else:
+            self.char_win.show()
+            self.char_win.load_config_controls(self.char_settings())
+            self.refresh_character_tabs(True)
+
+    def refresh_character_tabs(self, include_weights=False):
+        if not (self.engine_ready and self.current_char):
+            return
+        self.worker.tasks.put(("equipment", None))
+        self.worker.tasks.put(("health", None))
+        if include_weights:
+            self.worker.tasks.put(("weights", None))
+
+    def on_flask_toggle(self, slot, active):
+        self.char_settings().setdefault("flasks", {})[slot] = bool(active)
+        self.save_config()
+        self.set_status("Recalculating...", MUTED)
+        self.worker.tasks.put(("flask", (slot, bool(active))))
+
+    def on_config_change(self):
+        values = self.char_win.get_config_values()
+        self.char_settings()["config"] = values
+        self.save_config()
+        self.set_status("Recalculating...", MUTED)
+        self.worker.tasks.put(("config", values))
+
+    def apply_target(self, drop):
+        """Uses the slot chosen in the Equipment tab as the comparison target when the item fits there."""
+        target = self.compare_target
+        if not target:
+            return drop
+        cls = drop.get("item_class", "")
+        fits = target in drop["slots"] or (
+            drop["slots"] == ["@AUTO"] and ((target.startswith("Flask") and "flask" in cls)
+                                            or (target.startswith("Jewel") and "jewel" in cls)))
+        return dict(drop, slots=[target]) if fits else drop
 
     def toggle_stats(self):
         if self.stats_win.visible:
@@ -1127,7 +1460,7 @@ class App:
         self.syncing = True
         self.set_status("Fetching character and calculating in PoB...", MUTED)
         pinned = self.cfg.get("pinned_skills", {}).get(self.current_char, "")
-        self.worker.tasks.put(("sync", (self.account, char, pinned)))
+        self.worker.tasks.put(("sync", (self.account, char, pinned, self.char_settings())))
 
     def auto_refresh(self):
         self.start_sync()
@@ -1183,6 +1516,19 @@ class App:
             labels = ["(no skills found)"]
         self.skill_menu.configure(values=labels)
         self.skill_menu.set(current_label or labels[0])
+
+    def update_skill_dps(self, dps):
+        """Keeps the DPS shown next to the selected skill in step with config and flask changes."""
+        old = self.skill_menu.get()
+        if dps is None or old not in self.skill_map:
+            return
+        new = old.split("  ·  ")[0] + (f"  ·  {dps:,.0f}" if dps else "")
+        if new == old:
+            return
+        self.skill_map[new] = self.skill_map.pop(old)
+        self.skill_names[new] = self.skill_names.pop(old)
+        self.skill_menu.configure(values=[new if v == old else v for v in self.skill_menu.cget("values")])
+        self.skill_menu.set(new)
 
     # --- ocena przedmiotu
     def set_delta(self, lbl, value, suffix="", dec=1, eps=EPS):
@@ -1355,10 +1701,14 @@ class App:
             self.equipped_cache = {}
             self.show_stats(data["stats"])
             self.show_skills(data["skills"], data["current"])
+            self.update_skill_dps(data["stats"].get("DPS"))      # remembered config/flasks may have changed it
             ch = next((c for c in self.chars if c.get("name") == data["char"]), {})
             self.set_status(f"{data['char']} · lvl {ch.get('level', '?')} · {time.strftime('%H:%M:%S')}", MUTED)
             if self.stats_win.visible:
                 self.request_sidebar()
+            if self.char_win.visible:
+                self.char_win.load_config_controls(self.char_settings())
+                self.refresh_character_tabs(True)
         elif kind == "scanned":
             self.show_stats(data["stats"])
             self.show_skills(data["skills"], data["current"])
@@ -1368,9 +1718,22 @@ class App:
             self.set_status(f"{self.current_char} · main skill: {name} · {time.strftime('%H:%M:%S')}", MUTED)
             if self.stats_win.visible:
                 self.request_sidebar()
+        elif kind == "equipment":
+            self.char_win.set_equipment(data)
+        elif kind == "health":
+            self.char_win.set_health(data)
+        elif kind == "weights":
+            self.char_win.set_weights(data)
+        elif kind == "map":
+            self.char_win.set_map(data)
+            self.char_win.show("Map")
+            self.set_status(f"Map rated for your build: {data['verdict']}", MUTED)
         elif kind == "stats":
             self.show_stats(data)
+            self.update_skill_dps(data.get("DPS"))
             self.set_status(f"{self.current_char} · {time.strftime('%H:%M:%S')}", MUTED)
+            if self.char_win.visible:
+                self.refresh_character_tabs(True)
             if self.stats_win.visible:
                 self.request_sidebar()
         elif kind == "sidebar":
@@ -1407,6 +1770,13 @@ class App:
             clip = pyperclip.paste()
             if clip and clip != self.last_clip:
                 self.last_clip = clip
+                map_info = map_safety.parse_map(clip)
+                if map_info:
+                    if self.engine_ready and self.current_char:
+                        self.set_status("Rating the map for your build...", MUTED)
+                        self.worker.tasks.put(("map", map_info))
+                    self.root.after(300, self.poll_clipboard)
+                    return
                 drop = classify_drop(clip)
                 if drop:
                     if not drop["slots"]:
@@ -1415,7 +1785,7 @@ class App:
                         self.show_message("Please wait", "PoB is still loading.")
                     else:
                         self.set_status("Evaluating item...", MUTED)
-                        self.worker.tasks.put(("compare", drop))
+                        self.worker.tasks.put(("compare", self.apply_target(drop)))
         except Exception:
             pass
         self.root.after(300, self.poll_clipboard)

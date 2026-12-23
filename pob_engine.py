@@ -536,6 +536,177 @@ function Summ(o)
     return s
 end
 
+
+local function pctDelta(new, base)
+    if base and base ~= 0 then return (new - base) / base * 100 end
+    return 0
+end
+
+-- Every slot of the build with its item and how much the item contributes (build with vs. without it).
+function GetEquipment()
+    local dkjson = require("dkjson")
+    local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
+    if not (build and build.calcsTab and build.calcsTab.mainOutput) then error("No character loaded", 0) end
+    local calcFunc = build.calcsTab:GetMiscCalculator()
+    local base = Summ(build.calcsTab.mainOutput)
+    local list = {}
+    for _, slot in ipairs(build.itemsTab.orderedSlots) do
+        local slotName = slot.slotName
+        local shown = slot.shown
+        if type(shown) == "function" then shown = shown() end
+        if not slot.inactive and shown ~= false then
+            local item = build.itemsTab.items[slot.selItemId]
+            local e = { slot = slotName, label = slot.label or slotName }
+            if item then
+                e.name, e.rarity, e.type = item.name, item.rarity, item.type
+                local ok, out = pcall(calcFunc, { repSlotName = slotName })
+                if ok and out then
+                    local without = Summ(out)
+                    e.dps_pct = pctDelta(base.dps, without.dps)
+                    e.ehp_pct = pctDelta(base.ehp, without.ehp)
+                end
+            end
+            if slotName:match("^Flask") then e.active = slot.active and true or false end
+            list[#list + 1] = e
+        end
+    end
+    return dkjson.encode({ slots = list })
+end
+
+function SetFlaskActive(slotName, active)
+    local build = mainObject.main.modes["BUILD"]
+    local slot = build.itemsTab.slots[slotName]
+    local set = build.itemsTab.activeItemSet and build.itemsTab.activeItemSet[slotName]
+    if not slot then error("Unknown slot " .. tostring(slotName), 0) end
+    slot.active = active and true or false
+    if set then set.active = slot.active end
+    build.buildFlag = true
+    build.calcsTab:BuildOutput()
+    return ReadStats(build)
+end
+
+-- Path of Building's own configuration options (the Configuration tab): { varName = value, ... } as JSON.
+function SetConfig(json)
+    local dkjson = require("dkjson")
+    local build = mainObject.main.modes["BUILD"]
+    local vars = dkjson.decode(json) or {}
+    local input = build.configTab.input
+    for var, value in pairs(vars) do
+        if value == dkjson.null then value = nil end
+        input[var] = value
+    end
+    build.configTab:UpdateControls()
+    build.configTab:BuildModList()
+    build.buildFlag = true
+    build.calcsTab:BuildOutput()
+    return ReadStats(build)
+end
+
+function GetConfig(json)
+    local dkjson = require("dkjson")
+    local build = mainObject.main.modes["BUILD"]
+    local out = {}
+    for _, var in ipairs(dkjson.decode(json) or {}) do
+        local v = build.configTab.input[var]
+        if v ~= nil then out[var] = v end
+    end
+    return dkjson.encode(out)
+end
+
+function GetEquipmentSafe()
+    local ok, r = xpcall(GetEquipment, debug.traceback)
+    if not ok then error(r, 0) end
+    return r
+end
+
+
+local HEALTH_KEYS = {
+    "Life", "EnergyShield", "TotalEHP", "Armour", "Evasion", "PhysicalDamageReduction",
+    "FireResist", "ColdResist", "LightningResist", "ChaosResist", "FireResistMax", "ColdResistMax", "LightningResistMax",
+    "PhysicalMaximumHitTaken", "FireMaximumHitTaken", "ColdMaximumHitTaken", "LightningMaximumHitTaken",
+    "ChaosMaximumHitTaken",
+    "FreezeAvoidChance", "ShockAvoidChance", "IgniteAvoidChance", "ChillAvoidChance", "BleedAvoidChance",
+    "PoisonAvoidChance", "CurseAvoidChance", "StunAvoidChance", "BlindAvoidChance",
+    "EffectiveSpellSuppressionChance", "EffectiveBlockChance", "EffectiveSpellBlockChance",
+    "LifeRegenRecovery", "EnergyShieldRegenRecovery", "TotalBuildDegen", "NetLifeRegen", "LifeUnreservedPercent",
+    "EffectiveMovementSpeedMod",
+    "PhysicalHitAverage", "FireHitAverage", "ColdHitAverage", "LightningHitAverage", "ChaosHitAverage",
+    "PhysicalDot", "FireDot", "ColdDot", "LightningDot", "ChaosDot", "TotalDot", "TotalDPS", "CombinedDPS", "IgniteDPS",
+    "LifeLeechGainRate", "ManaLeechGainRate", "EnergyShieldLeechGainRate", "ManaRegenRecovery", "ManaUnreserved",
+}
+
+-- Raw defensive numbers for the "build health" report (the wording/thresholds live on the Python side).
+function GetHealth()
+    local dkjson = require("dkjson")
+    local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
+    if not (build and build.calcsTab and build.calcsTab.mainOutput) then error("No character loaded", 0) end
+    local o = build.calcsTab.mainOutput
+    local out = {}
+    for _, k in ipairs(HEALTH_KEYS) do
+        local v = tonumber(o[k])
+        if v ~= nil then out[k] = v end
+    end
+    local flags = {}
+    local ok, ms = pcall(function() return build.calcsTab.mainEnv.player.mainSkill end)
+    if ok and ms and ms.skillFlags then
+        for k, v in pairs(ms.skillFlags) do if v then flags[#flags + 1] = k end end
+        table.sort(flags)
+    end
+    out.flags = flags
+    return dkjson.encode(out)
+end
+
+function GetHealthSafe()
+    local ok, r = xpcall(GetHealth, debug.traceback)
+    if not ok then error(r, 0) end
+    return r
+end
+
+
+-- Typical rolls of common modifiers, tested one by one on an otherwise empty ring: how much does each add to THIS build?
+local WEIGHT_LINES = {
+    "+70 to maximum Life", "+90 to maximum Energy Shield", "+60 to maximum Mana", "+30 to Strength", "+30 to Dexterity",
+    "+30 to Intelligence", "+40% to Fire Resistance", "+40% to Cold Resistance", "+40% to Lightning Resistance",
+    "+30% to Chaos Resistance", "+300 to Armour", "+400 to Evasion Rating",
+    "20% increased Spell Damage", "20% increased Physical Damage", "20% increased Fire Damage", "20% increased Cold Damage",
+    "20% increased Lightning Damage", "20% increased Chaos Damage", "20% increased Elemental Damage",
+    "20% increased Damage over Time", "20% increased Projectile Damage", "20% increased Area Damage",
+    "10% increased Attack Speed", "10% increased Cast Speed", "30% increased Global Critical Strike Chance",
+    "+25% to Global Critical Strike Multiplier", "10% increased Area of Effect", "10% increased Skill Effect Duration",
+    "Adds 15 to 30 Physical Damage to Attacks", "Adds 20 to 40 Fire Damage to Attacks", "Adds 20 to 40 Cold Damage to Attacks",
+    "Adds 5 to 60 Lightning Damage to Attacks", "Adds 20 to 40 Fire Damage to Spells", "Adds 20 to 40 Cold Damage to Spells",
+    "Adds 5 to 60 Lightning Damage to Spells", "10% increased maximum Life", "10% increased maximum Energy Shield",
+    "+5% chance to Suppress Spell Damage", "8% increased Movement Speed",
+}
+
+function GetWeights(slotName)
+    local dkjson = require("dkjson")
+    local build = mainObject and mainObject.main and mainObject.main.modes["BUILD"]
+    if not (build and build.calcsTab and build.calcsTab.mainOutput) then error("No character loaded", 0) end
+    slotName = slotName or "Ring 2"
+    local calcFunc = build.calcsTab:GetMiscCalculator()
+    local function ring(line)
+        local raw = "Rarity: Rare\nWeight Test\nCoral Ring\n--------\nItem Level: 84\n--------\n" .. (line and (line .. "\n") or "")
+        return MakeItem(raw)
+    end
+    local baseOut = Summ(calcFunc({ repSlotName = slotName, repItem = ring(nil) }))
+    local list = {}
+    for _, line in ipairs(WEIGHT_LINES) do
+        local ok, res = pcall(function()
+            local o = Summ(calcFunc({ repSlotName = slotName, repItem = ring(line) }))
+            return { line = line, dps_pct = pctDelta(o.dps, baseOut.dps), ehp_pct = pctDelta(o.ehp, baseOut.ehp) }
+        end)
+        if ok and res then list[#list + 1] = res end
+    end
+    return dkjson.encode(list)
+end
+
+function GetWeightsSafe(slotName)
+    local ok, r = xpcall(function() return GetWeights(slotName) end, debug.traceback)
+    if not ok then error(r, 0) end
+    return r
+end
+
 function MakeItem(raw)
     -- W tej wersji PoB przedmiot tworzy sie przez new("Item"):Item(tekst)
     local item
@@ -1143,3 +1314,45 @@ class PoBEngine:
         except LuaError as e:
             raise PoBError(str(e))
         return json.loads(text)
+
+    def equipment(self):
+        """All slots with item, rarity and the item's contribution to DPS/EHP (build with vs. without the item)."""
+        try:
+            return json.loads(self.lua.globals().GetEquipmentSafe())["slots"]
+        except LuaError as e:
+            raise PoBError(str(e))
+
+    def set_flask_active(self, slot_name, active):
+        try:
+            out = self.lua.globals().SetFlaskActive(slot_name, bool(active))
+        except LuaError as e:
+            raise PoBError(str(e))
+        return {str(k): float(v) for k, v in out.items()}
+
+    def set_config(self, options):
+        """options: {variable: value} using Path of Building's configuration variable names."""
+        try:
+            out = self.lua.globals().SetConfig(json.dumps(options))
+        except LuaError as e:
+            raise PoBError(str(e))
+        return {str(k): float(v) for k, v in out.items()}
+
+    def get_config(self, variables):
+        try:
+            return json.loads(self.lua.globals().GetConfig(json.dumps(list(variables))))
+        except LuaError as e:
+            raise PoBError(str(e))
+
+    def health(self):
+        """Raw defensive numbers of the current build (see GetHealth)."""
+        try:
+            return json.loads(self.lua.globals().GetHealthSafe())
+        except LuaError as e:
+            raise PoBError(str(e))
+
+    def weights(self, slot_name="Ring 2"):
+        """Value of typical modifier rolls for this build (tested on an otherwise empty ring in the given slot)."""
+        try:
+            return json.loads(self.lua.globals().GetWeightsSafe(slot_name))
+        except LuaError as e:
+            raise PoBError(str(e))
