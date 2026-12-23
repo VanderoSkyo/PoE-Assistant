@@ -659,7 +659,7 @@ PRESETS = {"Mapping (no boss)": "None", "Pinnacle boss": "Pinnacle", "Uber boss"
 
 
 class CharacterWindow:
-    """Equipment (with flask switches), Path of Building configuration, build health, stat weights and map check."""
+    """Equipment (with flask switches), Path of Building configuration, build health and stat weights."""
     W, H = 600, 700
 
     def __init__(self, app):
@@ -687,7 +687,7 @@ class CharacterWindow:
         self.tabs = ctk.CTkTabview(frame, fg_color=PANEL, height=620)
         self.tabs.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         t_eq, t_cfg = self.tabs.add("Equipment"), self.tabs.add("Config")
-        t_health, t_w, t_map = self.tabs.add("Health"), self.tabs.add("Weights"), self.tabs.add("Map")
+        t_health, t_w = self.tabs.add("Health"), self.tabs.add("Weights")
 
         # --- Equipment
         top = ctk.CTkFrame(t_eq, fg_color="transparent")
@@ -730,7 +730,7 @@ class CharacterWindow:
             ctk.CTkSwitch(sw, text=label, variable=v, font=(FONT, 11), command=app.on_config_change).grid(
                 row=i // 2, column=i % 2, sticky="w", padx=16, pady=6)
 
-        # --- Health / Weights / Map: read-only text boxes
+        # --- Health / Weights: read-only text boxes
         self.health_box = self._text_tab(t_health)
         wtop = ctk.CTkFrame(t_w, fg_color="transparent")
         wtop.pack(fill="x", pady=(0, 4))
@@ -739,8 +739,6 @@ class CharacterWindow:
         ctk.CTkButton(wtop, text="Recalculate", width=80, height=22, font=(FONT, 10), fg_color=BG, hover_color=LINE,
                       text_color=TEXT, command=lambda: app.worker.tasks.put(("weights", None))).pack(side="right", padx=4)
         self.weights_box = self._text_tab(t_w)
-        self.map_box = self._text_tab(t_map)
-        self._write(self.map_box, [("Copy a map in game (Ctrl+C over the map) and it is rated here for your build.\n", "mut")])
 
     # ---- helpers
     def _text_tab(self, parent):
@@ -858,7 +856,7 @@ class CharacterWindow:
             text = f"DPS {dps:+.1f}%   EHP {ehp:+.1f}%" + ("   ← weakest" if weak else "")
             ctk.CTkLabel(row, text=text, font=(FONT, 10), text_color=WARN if weak else MUTED).pack(side="right", padx=6)
 
-    # ---- health / weights / map tabs
+    # ---- health / weights tabs
     def set_health(self, findings):
         rows = []
         for f in findings:
@@ -884,21 +882,121 @@ class CharacterWindow:
             rows.append(("; ".join(useless[:12]) + "\n", "mut"))
         self._write(self.weights_box, rows)
 
+
+class MapWindow:
+    """Pops up when a map is copied and says how risky it is for this build."""
+    W, H = 560, 660
+
+    def __init__(self, app):
+        self.app = app
+        self.visible = False
+        self.win = ctk.CTkToplevel(app.root, fg_color=BG)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", 0.96)
+        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
+        frame.pack(fill="both", expand=True, padx=1, pady=1)
+        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
+        bar.pack(fill="x", padx=6, pady=(6, 4))
+        title = ctk.CTkLabel(bar, text="Map check", font=(FONT, 11, "bold"), text_color=ACCENT)
+        title.pack(side="left", padx=10, pady=4)
+        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
+                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
+        for w in (bar, title):
+            w.bind("<Button-1>", self._start_drag)
+            w.bind("<B1-Motion>", self._do_drag)
+        self.map_frame = ctk.CTkScrollableFrame(frame, fg_color=BG)
+        self.map_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+
+    def _start_drag(self, e):
+        self._dx, self._dy = e.x, e.y
+
+    def _do_drag(self, e):
+        self.win.geometry(f"+{self.win.winfo_x() + e.x - self._dx}+{self.win.winfo_y() + e.y - self._dy}")
+
+    def show(self):
+        if not self.visible:
+            root = self.app.root
+            x = root.winfo_x() - self.W - 6
+            if x < 0:
+                x = max(10, root.winfo_x() + root.winfo_width() + 6)
+            self.win.geometry(f"{self.W}x{self.H}+{x}+{root.winfo_y()}")
+            self.win.deiconify()
+            self.visible = True
+        self.win.lift()
+
+    def hide(self):
+        self.win.withdraw()
+        self.visible = False
+
+    @staticmethod
+    def _map_text(parent, text, size, color, bold=False, pady=0, padx=10):
+        label = ctk.CTkLabel(parent, text=text, font=(FONT, size, "bold" if bold else "normal"), text_color=color,
+                             anchor="w", justify="left", wraplength=490)
+        label.pack(fill="x", padx=padx, pady=pady)
+        return label
+
+    def _map_card(self, color):
+        """A card with a coloured stripe on the left; returns the frame to put the text in."""
+        card = ctk.CTkFrame(self.map_frame, fg_color=PANEL, corner_radius=8)
+        card.pack(fill="x", padx=2, pady=3)
+        ctk.CTkFrame(card, width=6, height=10, corner_radius=3, fg_color=color).pack(side="left", fill="y", padx=(4, 0), pady=4)
+        body = ctk.CTkFrame(card, fg_color="transparent")
+        body.pack(side="left", fill="x", expand=True, pady=4)
+        return body
+
     def set_map(self, data):
-        info, verdict = data["info"], data["verdict"]
-        tag = {"DANGEROUS": "bad", "CAUTION": "warn", "SAFE": "good"}[verdict]
-        rows = [(f"{info['name'] or 'Map'}", "h"), (f"   tier {info['tier'] or '?'}\n", "mut"), (verdict, tag)]
-        if data["unrated"]:
-            rows.append((f"   ({len(data['unrated'])} modifier(s) not rated - read them below)", "warn"))
-        rows.append(("\n\n", "t"))
-        for f in data["findings"]:
-            rows.append(("● ", f["level"]))
-            rows.append((f["mod"] + "\n", "t"))
-            rows.append(("    " + (f["detail"] or f["title"]) + "\n", "mut"))
-        if data["unrated"]:
-            rows.append(("\nNot rated (unknown modifiers):\n", "h"))
-            rows.append(("\n".join(data["unrated"]) + "\n", "mut"))
-        self._write(self.map_box, rows)
+        info, verdict, findings, unrated = data["info"], data["verdict"], data["findings"], data["unrated"]
+        for w in self.map_frame.winfo_children():
+            w.destroy()
+        bad = [f for f in findings if f["level"] == "bad"]
+        warn = [f for f in findings if f["level"] == "warn"]
+        fine = [f for f in findings if f["level"] in ("info", "ok")]
+
+        # --- verdict banner
+        color, headline = {"DANGEROUS": (BAD, "DANGEROUS  -  think twice"),
+                           "CAUTION": (WARN, "CAUTION  -  playable, watch out"),
+                           "SAFE": (GOOD, "SAFE  -  no risks found")}[verdict]
+        if verdict == "SAFE" and unrated:
+            headline = "NO KNOWN RISKS  -  check the unrated mods"
+        banner = ctk.CTkFrame(self.map_frame, fg_color=color, corner_radius=8)
+        banner.pack(fill="x", padx=2, pady=(2, 4))
+        ctk.CTkLabel(banner, text=headline, font=(FONT, 17, "bold"), text_color="#0b0d10").pack(pady=8)
+        self._map_text(self.map_frame, f"{info['name'] or 'Map'}   ·   tier {info['tier'] or '?'}", 12, ACCENT, True)
+        counts = [f"{len(bad)} dangerous", f"{len(warn)} to watch", f"{len(fine)} no problem"]
+        if unrated:
+            counts.append(f"{len(unrated)} not rated")
+        self._map_text(self.map_frame, "   ·   ".join(counts), 10, MUTED, pady=(0, 6))
+
+        # --- one card per risk
+        for label, group, stripe in (("DANGEROUS", bad, BAD), ("WATCH OUT", warn, WARN)):
+            for f in group:
+                body = self._map_card(stripe)
+                self._map_text(body, label, 9, stripe, True)
+                self._map_text(body, f["title"], 13, TEXT, True)
+                if f["detail"]:
+                    self._map_text(body, f["detail"], 11, TEXT)
+                self._map_text(body, f"Map mod: {f['mod']}", 9, MUTED)
+
+        # --- things that do not matter: one short line each
+        if fine:
+            self._map_text(self.map_frame, "NO PROBLEM FOR YOUR BUILD", 10, GOOD, True, pady=(10, 0))
+            body = self._map_card(GOOD)
+            for f in fine:
+                self._map_text(body, f["title"], 11, TEXT, True)
+                if f["detail"]:
+                    self._map_text(body, f["detail"], 10, MUTED, pady=(0, 3))
+        if unrated:
+            self._map_text(self.map_frame, "NOT RATED  -  the app does not know these, read them yourself", 10, WARN,
+                           True, pady=(10, 0))
+            body = self._map_card(MUTED)
+            for mod in unrated:
+                self._map_text(body, mod, 11, TEXT)
+        try:
+            self.map_frame._parent_canvas.yview_moveto(0)      # a new map starts at the top
+        except Exception:
+            pass
 
 
 class CompareWindow:
@@ -1101,6 +1199,15 @@ class StatsWindow:
         self.box.configure(state="disabled")
 
 
+def clipboard_sequence():
+    """Windows counts every copy, even of identical text. Returns 0 where that counter does not exist."""
+    try:
+        import ctypes
+        return ctypes.windll.user32.GetClipboardSequenceNumber()
+    except Exception:
+        return 0
+
+
 class App:
     def __init__(self):
         ctk.set_appearance_mode("dark")
@@ -1143,6 +1250,8 @@ class App:
         self.stats_win = StatsWindow(self)
         self.compare_win = CompareWindow(self)
         self.char_win = CharacterWindow(self)
+        self.map_win = MapWindow(self)
+        self.clip_seq = None
         self.compare_target = None
         self.resize()
         self.worker.start()
@@ -1339,7 +1448,7 @@ class App:
 
     def close(self):
         self.save_config()
-        for w in (self.stats_win, self.compare_win, self.char_win):
+        for w in (self.stats_win, self.compare_win, self.char_win, self.map_win):
             try:
                 w.win.destroy()
             except Exception:
@@ -1604,6 +1713,7 @@ class App:
 
     # --- porownanie obok siebie
     def open_compare(self):
+        self.map_win.hide()
         if not self.current_drop or not self.best_slot:
             return
         if self.best_slot in self.equipped_cache:
@@ -1725,8 +1835,9 @@ class App:
         elif kind == "weights":
             self.char_win.set_weights(data)
         elif kind == "map":
-            self.char_win.set_map(data)
-            self.char_win.show("Map")
+            self.compare_win.hide()               # both pop up in the same place
+            self.map_win.set_map(data)
+            self.map_win.show()
             self.set_status(f"Map rated for your build: {data['verdict']}", MUTED)
         elif kind == "stats":
             self.show_stats(data)
@@ -1768,13 +1879,19 @@ class App:
     def poll_clipboard(self):
         try:
             clip = pyperclip.paste()
-            if clip and clip != self.last_clip:
+            seq = clipboard_sequence()
+            # copying the same map again brings its closed window back
+            again = seq != self.clip_seq and not self.map_win.visible and map_safety.parse_map(clip or "")
+            self.clip_seq = seq
+            if clip and (clip != self.last_clip or again):
                 self.last_clip = clip
                 map_info = map_safety.parse_map(clip)
                 if map_info:
                     if self.engine_ready and self.current_char:
                         self.set_status("Rating the map for your build...", MUTED)
                         self.worker.tasks.put(("map", map_info))
+                    else:
+                        self.show_message("Please wait", "PoB is still loading - copy the map again in a moment.")
                     self.root.after(300, self.poll_clipboard)
                     return
                 drop = classify_drop(clip)
