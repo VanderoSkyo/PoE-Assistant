@@ -28,8 +28,10 @@ import build_health
 import map_safety
 
 APP_VERSION = "0.2.0"
-TESTED_POB = "2.68"            # Path of Building version the app was developed against
-USER_AGENT = f"PoEAssistant/{APP_VERSION} (unofficial item comparison tool)"
+TESTED_POB = "2.69"            # Path of Building version the app was developed against
+PROJECT_URL = "https://github.com/VanderoSkyo/PoE-Assistant"
+USER_AGENT = f"PoEAssistant/{APP_VERSION} (contact: {PROJECT_URL})"
+GGG_NOTICE = "This product isn't affiliated with or endorsed by Grinding Gear Games in any way."
 
 
 def get_data_dir():
@@ -69,13 +71,24 @@ def log(msg):
 
 
 # ------------------------------------------------------------------ serwer PoE
+_blocked_until = 0.0              # set when the server asks us to slow down
+
+
 def http_text(url):
+    global _blocked_until
+    wait = _blocked_until - time.time()
+    if wait > 0:
+        raise RuntimeError(f"The server asked to slow down. Trying again in {wait:.0f} s.")
     r = requests.get(url, headers=HEADERS, timeout=15)
     if r.status_code == 200:
         return r.text
     if r.status_code == 403:
         raise RuntimeError("Server rejected the request (403). Check that the account and characters are public.")
     if r.status_code == 429:
+        try:
+            _blocked_until = time.time() + float(r.headers.get("Retry-After", 60))
+        except ValueError:
+            _blocked_until = time.time() + 60
         raise RuntimeError("Too many requests (429). Wait a moment.")
     raise RuntimeError(f"Server returned code {r.status_code}.")
 
@@ -1424,6 +1437,8 @@ class App:
                                        wraplength=440, justify="left")
         self.lbl_versions.pack(pady=(0, 2), padx=8)
         self.label(self.settings_frame, f"v{APP_VERSION}  ·  data folder: {DATA_DIR}", 8, color=MUTED,
+                   wraplength=440, justify="left").pack(pady=(0, 2), padx=8)
+        self.label(self.settings_frame, f"by VanderoSkyo  ·  {GGG_NOTICE}", 8, color=MUTED,
                    wraplength=440, justify="left").pack(pady=(0, 6), padx=8)
         self.auto_var = tk.BooleanVar(value=self.cfg.get("auto_compare", True))
         ctk.CTkSwitch(self.settings_frame, text="Open item analysis automatically", font=(FONT, 10),

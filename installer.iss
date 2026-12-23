@@ -1,13 +1,13 @@
 ; Inno Setup script - compiled by build_installer.bat (or by the GitHub Actions workflow) after PyInstaller finished.
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.2.0"
 #endif
 
 [Setup]
 AppId={{0C6B6EBC-6571-452D-A667-D6A099B1199C}
 AppName=PoE Assistant
 AppVersion={#MyAppVersion}
-AppPublisher=PoE Assistant authors
+AppPublisher=VanderoSkyo
 DefaultDirName={localappdata}\Programs\PoE Assistant
 DefaultGroupName=PoE Assistant
 DisableProgramGroupPage=yes
@@ -28,7 +28,6 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 
 [Files]
 Source: "dist\PoE Assistant\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-Source: "THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\PoE Assistant"; Filename: "{app}\PoE Assistant.exe"

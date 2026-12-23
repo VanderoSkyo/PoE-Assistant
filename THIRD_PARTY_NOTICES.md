@@ -1,21 +1,38 @@
 # Third-party notices
 
-PoE Assistant is an unofficial, fan-made tool. It is **not affiliated with or endorsed by Grinding Gear Games**.
+PoE Assistant is an unofficial, fan-made tool by **VanderoSkyo**, released under the [MIT license](LICENSE).
+
+This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
 "Path of Exile" is a trademark of Grinding Gear Games.
 
-## Path of Building Community (MIT)
+## Downloaded at run time (not part of this repository or the installer)
 
-The calculations are performed by the source code of
-[Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding),
-released under the MIT license. This repository does **not** contain that code: the app downloads a release
-archive from GitHub on first start (and whenever a newer release is published) into
-`%LOCALAPPDATA%\PoE Assistant\pob_core`, together with its `LICENSE.md`.
+| Project | License | Text |
+|---|---|---|
+| [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) - all calculations | MIT | [licenses/Path-of-Building.txt](licenses/Path-of-Building.txt) |
 
-## Python libraries
+The app downloads its source into `%LOCALAPPDATA%\PoE Assistant\pob_core`. Some host functions in `pob_engine.py`
+are stand-ins modelled on Path of Building's `HeadlessWrapper.lua`.
 
-| Library | License |
+## Bundled in the installer and portable zip
+
+| Component | License |
 |---|---|
-| [requests](https://github.com/psf/requests) | Apache-2.0 |
+| [Python](https://www.python.org/) (with OpenSSL and other libraries it ships) | PSF License and others |
+| [Tcl/Tk](https://www.tcl-lang.org/) | Tcl/Tk license (BSD-style) |
+| [LuaJIT](https://luajit.org/) and [Lua](https://www.lua.org/) | MIT |
+| [lupa](https://github.com/scoder/lupa) | MIT |
+| [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) | MIT |
+| Roboto font (part of CustomTkinter) | Apache-2.0 |
+| [darkdetect](https://github.com/albertosottile/darkdetect) | BSD-3-Clause |
+| [packaging](https://github.com/pypa/packaging) | Apache-2.0 or BSD-2-Clause |
 | [pyperclip](https://github.com/asweigart/pyperclip) | BSD-3-Clause |
-| [customtkinter](https://github.com/TomSchimansky/CustomTkinter) | MIT |
-| [lupa](https://github.com/scoder/lupa) (bundles LuaJIT) | MIT |
+| [requests](https://github.com/psf/requests) | Apache-2.0 |
+| [urllib3](https://github.com/urllib3/urllib3) | MIT |
+| [certifi](https://github.com/certifi/python-certifi) | MPL-2.0 (source available at the link) |
+| [charset-normalizer](https://github.com/jawah/charset_normalizer) | MIT |
+| [idna](https://github.com/kjd/idna) | BSD-3-Clause |
+| [PyInstaller](https://pyinstaller.org/) bootloader | GPL-2.0 with an exception that allows distributing built programs under any license |
+
+The full license texts are in the `licenses` folder of the installed application
+(Python packages are copied there by `tools/collect_licenses.py` during the build).

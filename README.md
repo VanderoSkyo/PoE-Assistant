@@ -5,8 +5,11 @@
 Hover an item in game, press **Ctrl+C**, and PoE Assistant tells you - using *your* character, passive tree, gems and
 gear - whether the item is an upgrade, what you gain, what you give up, and what could still be improved on it.
 
-> **Status: early alpha.** Windows only. It works on the author's machine; expect rough edges and please report them.
-> Not affiliated with or endorsed by Grinding Gear Games.
+> **Status: 0.2.0 test release.** Windows only. Expect rough edges and please [report them](../../issues).
+>
+> This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+
+![Item analysis](docs/item-analysis.png)
 
 ## Why
 
@@ -24,6 +27,12 @@ embedded LuaJIT) on your imported character, so the numbers follow the same rule
   - per-modifier value for both items, side by side.
 - **Upgrade ideas** for the copied item - enchants, amulet anoints, single modifiers, best modifier pairs and
   "replace the weakest modifier" suggestions. Copy rares with **Ctrl+Alt+C** to unlock craft suggestions.
+- **Character window:**
+  - *Equipment* - how much each item contributes, flask on/off switches, the slot to compare new items against,
+  - *Config* - enemy (none / boss / pinnacle / uber), charges and common buffs,
+  - *Health* - weak spots of the build,
+  - *Weights* - which modifiers are worth looking for.
+- **Map check** - copy a map and a pop-up says what is dangerous for this build.
 - **Stats window** with the same stat list as Path of Building's sidebar.
 - **Main skill pinned per character** (with an on-demand *Detect* scan), so the numbers always refer to the skill you play.
 - **Path of Building data updates itself** on every start, with an automatic fallback to a tested version.
@@ -32,7 +41,7 @@ embedded LuaJIT) on your imported character, so the numbers follow the same rule
 
 ### Option A - installer (no Python needed)
 
-Download **`PoE-Assistant-Setup-0.1.0.exe`** from the [Releases](../../releases) page, run it, start *PoE Assistant*.
+Download **`PoE-Assistant-Setup-0.2.0.exe`** from the [Releases](../../releases) page, run it, start *PoE Assistant*.
 (The installer carries its own Python, so nothing else has to be installed. Windows SmartScreen may warn about an
 unsigned app - choose *More info -> Run anyway*.)
 
@@ -55,12 +64,16 @@ Your characters must be **public** (pathofexile.com -> Profile -> Privacy settin
 | Action | How |
 |---|---|
 | Rate an item | Hover it in game, **Ctrl+C** |
+| Check a map | Hover it, **Ctrl+C** (copy it again to reopen a closed result) |
+| Equipment, flasks, config, weak spots | **Character** button |
 | Refresh the character | `↻` (also automatic every 2 minutes; the game updates character data after zoning/logout) |
 | Change the skill the numbers refer to | **Skill** drop-down (remembered per character), *Detect* scans all skills |
 | Full Path of Building stat list | **Stats** button |
 
-Supported: helmet, body armour, gloves, boots, belt, amulet, rings, weapons, shields, quivers.
-Not supported yet: flasks and jewels.
+Supported: helmet, body armour, gloves, boots, belt, amulet, rings, weapons, shields, quivers, flasks and jewels.
+
+![Map check](docs/map-check.png)
+![Equipment](docs/equipment.png)
 
 ## Compatibility with Path of Building updates
 
@@ -72,14 +85,23 @@ code outside the official program can break. PoE Assistant handles this in layer
 - If a release does not start, the app **remembers it as incompatible, rolls back to the previous copy or installs the
   tested version (currently 2.68.1)**, and keeps working. The skipped versions are listed in `config.json`.
 
-Developed and tested against Path of Building Community **2.68.1**.
+This release was tested against Path of Building Community **2.69.1**.
 
 ## Limitations
 
-- Uses the unofficial `character-window` endpoints of pathofexile.com; GGG may change or restrict them at any time.
-- Calculated with Path of Building's *default configuration* (no boss, charges or flask assumptions yet), so numbers can differ from your own PoB setup.
+- Numbers depend on the *Config* tab and the flask switches, so they can differ from your own Path of Building setup.
+- The map check covers common map modifiers only; the others are listed as *not rated*. Its thresholds are rules of thumb.
 - Craft suggestions rate the effect on your build only - not price or the chance of rolling a modifier.
 - English interface only.
+
+## Important: how character data is read
+
+PoE Assistant reads public character data from the `character-window` endpoints of pathofexile.com. These are **not part
+of GGG's documented API**, and GGG's [developer documentation](https://www.pathofexile.com/developer/docs) does not permit
+third-party applications to use internal website APIs. GGG may block or change them at any time. Use the app at your own risk.
+
+The app reads the clipboard to notice items and maps you copy. It never sends input to the game and never touches the
+game's memory or files.
 
 ## Privacy
 
@@ -102,13 +124,15 @@ It never asks for or stores your session cookie.
 poe_assistant.py   UI, character loading, item parsing, result presentation
 pob_engine.py      embeds Path of Building (via lupa/LuaJIT): import, skill selection, comparison, craft analysis
 pob_updater.py     downloads/updates/rolls back the Path of Building source
+build_health.py    weak-spot report
+map_safety.py      map modifier rules
 ```
 
 Run from source: `pip install -r requirements.txt` then `python poe_assistant.py`.
-Contributions are welcome - especially compatibility fixes for new Path of Building releases, flasks/jewels, and tests.
+Contributions are welcome - especially compatibility fixes for new Path of Building releases, map modifier rules, and tests.
 
 ## Credits and license
 
 Built on [Path of Building Community](https://github.com/PathOfBuildingCommunity/PathOfBuilding) (MIT) - thank you to its authors.
-PoE Assistant is released under the MIT license; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+PoE Assistant is made by **VanderoSkyo** and released under the MIT license; see [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 *Path of Exile* is a trademark of Grinding Gear Games.

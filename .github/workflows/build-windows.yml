@@ -26,6 +26,9 @@ jobs:
       - name: Build with PyInstaller
         run: pyinstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater poe_assistant.py
 
+      - name: Add license texts
+        run: python tools/collect_licenses.py "dist/PoE Assistant"
+
       - name: Self-test the built application
         shell: pwsh
         run: |
