@@ -53,11 +53,97 @@ REFRESH_SECONDS = 120          # how often the character is refreshed from the s
 HEADERS = {"User-Agent": USER_AGENT, "Accept": "application/json"}
 EPS = 0.05                     # changes below 0.05% count as no change
 
-# kolory: jeden akcent, reszta neutralna; zielony/czerwony tylko dla zmian na plus/minus
-BG, PANEL, LINE = "#0f1115", "#171a21", "#2a2f3a"
-TEXT, MUTED, ACCENT = "#e6e8ec", "#8b93a1", "#e5a93b"
-GOOD, BAD, WARN = "#4ade80", "#f87171", "#fbbf24"
-FONT = "Segoe UI"
+# --- look: dark stone and gold, after the in-game item tooltips
+BG, PANEL, LINE = "#0f0d0b", "#1a1611", "#3b3020"
+TEXT, MUTED, ACCENT = "#e8dfcc", "#a89a7c", "#d9b566"
+GOOD, BAD, WARN = "#7fd68a", "#ff8a7a", "#f0c25a"
+FRAME, FRAME_IN = "#8a6d38", "#4a3c24"                  # outer and inner window border
+BTN, BTN_HOVER, BTN_TEXT = "#2b2413", "#423719", "#f0d58a"
+CARD_EDGE, CARD, HIGHLIGHT = "#b8a04a", "#17130e", "#f5ea7a"
+LIFE_COLOR, ES_COLOR = "#e07b6a", "#8db8e8"
+RES_COLORS = {"FIRE": "#f08a5d", "COLD": "#7fb2f0", "LIGHT": "#e8cf5a", "CHAOS": "#c792d8"}
+FONT, HEAD = "Alegreya Sans", "Alegreya SC"             # bundled in the fonts folder (SIL OFL)
+FONT_FILES = ("AlegreyaSans-Regular.ttf", "AlegreyaSans-Bold.ttf", "AlegreyaSC-Regular.ttf", "AlegreyaSC-Bold.ttf")
+
+
+def font_dir():
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, "fonts")
+
+
+def load_fonts():
+    """Makes the bundled fonts usable by this process only, nothing is installed in the system."""
+    for name in FONT_FILES:
+        path = os.path.join(font_dir(), name)
+        try:
+            if sys.platform.startswith("win"):
+                import ctypes
+                ctypes.windll.gdi32.AddFontResourceExW(path, 0x10, 0)          # FR_PRIVATE
+            else:
+                ctk.FontManager.load_font(path)
+        except Exception:
+            log(f"Could not load the font {path}:\n{traceback.format_exc()}")
+
+
+def apply_theme():
+    """Square corners and gold controls for every customtkinter widget."""
+    ctk.set_appearance_mode("dark")
+    t = ctk.ThemeManager.theme
+
+    def style(widget, **values):
+        for key, value in values.items():
+            t[widget][key] = value if isinstance(value, (int, float)) or value == "transparent" else [value, value]
+
+    style("CTk", fg_color=BG)
+    style("CTkToplevel", fg_color=BG)
+    style("CTkFrame", corner_radius=0, fg_color=PANEL, top_fg_color=PANEL, border_color=LINE)
+    style("CTkButton", corner_radius=0, border_width=1, fg_color=BTN, hover_color=BTN_HOVER,
+          border_color=FRAME_IN, text_color=BTN_TEXT, text_color_disabled=MUTED)
+    style("CTkOptionMenu", corner_radius=0, fg_color=PANEL, button_color=BTN, button_hover_color=BTN_HOVER,
+          text_color=TEXT)
+    style("CTkSwitch", fg_color=LINE, progress_color=FRAME, button_color=BTN_TEXT, button_hover_color=HIGHLIGHT,
+          text_color=TEXT)
+    style("CTkEntry", corner_radius=0, border_width=1, fg_color=BG, border_color=FRAME_IN, text_color=TEXT)
+    style("CTkScrollbar", corner_radius=0, button_color=LINE, button_hover_color=FRAME)
+    style("CTkSegmentedButton", corner_radius=0, fg_color=BG, selected_color=BTN, selected_hover_color=BTN_HOVER,
+          unselected_color=BG, unselected_hover_color=PANEL, text_color=BTN_TEXT)
+    style("CTkTextbox", corner_radius=0, fg_color=BG, text_color=TEXT, scrollbar_button_color=FRAME_IN,
+          scrollbar_button_hover_color=FRAME)
+    style("DropdownMenu", fg_color=PANEL, hover_color=BTN_HOVER, text_color=TEXT)
+
+
+def framed(window):
+    """The double gold border every window has; returns the frame to build inside."""
+    outer = ctk.CTkFrame(window, border_width=2, border_color=FRAME, fg_color=BG)
+    outer.pack(fill="both", expand=True)
+    inner = ctk.CTkFrame(outer, border_width=1, border_color=FRAME_IN, fg_color=BG)
+    inner.pack(fill="both", expand=True, padx=5, pady=5)
+    body = ctk.CTkFrame(inner, fg_color=BG)
+    body.pack(fill="both", expand=True, padx=2, pady=2)
+    return body
+
+
+def close_button(parent, command):
+    return ctk.CTkButton(parent, text="✕", width=30, height=30, fg_color=PANEL, hover_color="#7f1d1d",
+                         font=(FONT, 14), command=command)
+
+
+def title_bar(window, body, text):
+    """Draggable heading with a subtitle and a close button. Returns (title, subtitle) labels."""
+    bar = ctk.CTkFrame(body, fg_color=BG)
+    bar.pack(fill="x", padx=8, pady=(4, 0))
+    close_button(bar, window.hide).pack(side="right", anchor="n")
+    col = ctk.CTkFrame(bar, fg_color=BG)
+    col.pack(side="left", fill="x", expand=True)
+    title = ctk.CTkLabel(col, text=text, font=(HEAD, 18, "bold"), text_color=ACCENT, anchor="w", height=24)
+    title.pack(fill="x")
+    subtitle = ctk.CTkLabel(col, text="", font=(FONT, 11), text_color=MUTED, anchor="w", height=14)
+    subtitle.pack(fill="x")
+    for w in (bar, col, title, subtitle):
+        w.bind("<Button-1>", window._start_drag)
+        w.bind("<B1-Motion>", window._do_drag)
+    ctk.CTkFrame(body, height=1, fg_color=FRAME).pack(fill="x", padx=8, pady=(4, 6))
+    return title, subtitle
 
 
 def log(msg):
@@ -212,7 +298,7 @@ def evaluate(results):
     elif up and down:
         verdict, color, advice = "TRADE-OFF", WARN, "Depends: more damage or more defence."
     else:
-        verdict, color, advice = "NO CHANGE", "#6b7280", "No difference for your build."
+        verdict, color, advice = "NO CHANGE", MUTED, "No difference for your build."
     where = (r.get("label") or r["slot"]) + (f"  ·  replaces: {r['equipped'][:30]}" if r.get("equipped") else "  ·  empty slot")
     return {"verdict": verdict, "color": color, "advice": advice, "best": best, "where": where,
             "stats": stat_changes(r["base"], r["new"])}
@@ -260,89 +346,79 @@ def rank_entries(entries, base, limit=5, min_score=0.2):
     return [x for x in out if x[0] > min_score][:limit]
 
 
-def build_upgrade_report(data, dead_lines):
-    """Zwraca liste (tekst, znacznik) do pola z pomyslami na ulepszenia."""
+GOALS = ("Balance", "Damage", "Defence")
+
+
+def upgrade_sections(data, goal="Balance"):
+    """Turns the engine's upgrade data into (title, hint, cards, empty_text) sections, best cards first."""
     base = data["base"]
-    rows = []
+    level = data.get("item_level") or "?"
 
-    def head(t):
-        rows.append((t + "\n", "h"))
+    def gain(card):
+        d, e = card["dps"], card["ehp"]
+        return d if goal == "Damage" else e if goal == "Defence" else d + e
 
-    def entry(i, label, d_dps, d_ehp, extra=""):
-        rows.append((f"{i}. {label}{extra}\n", "t"))
-        col_d = "good" if (d_dps > EPS or d_ehp > EPS) else "mut"
-        rows.append((f"     DPS {d_dps:+.1f}%   EHP {d_ehp:+.1f}%\n", col_d))
+    def distinct(found):
+        """Drops repeats: the same text, or a different modifier with exactly the same effect."""
+        seen, out = set(), []
+        for c in found:
+            keys = {c["title"], (round(c["dps"], 1), round(c["ehp"], 1))}
+            if not keys & seen:
+                seen |= keys
+                out.append(c)
+        return out
 
-    rtype = data.get("base_type", "")
-    if data.get("enchants"):
-        head("ENCHANT")
-        ranked = rank_entries(data["enchants"], base)
-        if ranked:
-            for i, (_, dd, de, e) in enumerate(ranked, 1):
-                entry(i, e["label"][:90], dd, de)
-        else:
-            rows.append(("No available enchant improves this build (checked for the skills you use).\n", "mut"))
-        rows.append(("\n", "t"))
-    elif rtype in ("Helmet", "Gloves", "Boots") and not data.get("enchant_error"):
-        head("ENCHANT")
-        rows.append(("No enchants match the skills in your build.\n\n", "mut"))
+    def cards(entries, note, limit):
+        out = []
+        for entry in entries:
+            card = {"title": entry["label"][:110], "dps": pct(entry["new"]["dps"], base["dps"]),
+                    "ehp": pct(entry["new"]["ehp"], base["ehp"]),
+                    "note": note(entry) if callable(note) else note}
+            if gain(card) >= 0.2:
+                out.append(card)
+        out.sort(key=gain, reverse=True)
+        return distinct(out)[:limit]
 
+    sections = []
+    now = []
+    if data.get("bench"):
+        replaces = data.get("bench_replaces")
+        now += cards(data["bench"], lambda e: ("Replaces your current bench craft." if replaces
+                     else f"Takes an open {e['side'].lower()}.") + " The recipe must be unlocked.", 3)
     if data.get("anoints"):
-        head("ANOINT")
-        ranked = rank_entries(data["anoints"], base)
-        if ranked:
-            for i, (_, dd, de, e) in enumerate(ranked, 1):
-                entry(i, e["label"], dd, de)
-        else:
-            rows.append(("No notable gives a clear improvement.\n", "mut"))
-        rows.append(("\n", "t"))
-
+        now += cards([dict(e, label="Anoint " + e["label"]) for e in data["anoints"]],
+                     "Anoint with oils. Replaces the current anointment.", 3)
+    now.sort(key=gain, reverse=True)
     rarity = data.get("rarity")
-    if data.get("craftable"):
-        head(f"CRAFT  (open: {data.get('open_prefix', 0)} prefix, {data.get('open_suffix', 0)} suffix;"
-             f" ilvl {data.get('item_level') or '?'})")
-        any_craft = False
-        for key, name in (("prefixes", "Prefix"), ("suffixes", "Suffix")):
-            ranked = rank_entries(data.get(key, []), base, limit=4)
-            for i, (_, dd, de, e) in enumerate(ranked, 1):
-                any_craft = True
-                entry(i, f"{name}: {e['label'][:80]}", dd, de, f"  (ilvl {e.get('tier_level', '?')})")
-        if not any_craft:
-            if data.get("open_prefix", 0) + data.get("open_suffix", 0) == 0:
-                rows.append(("No open affix slots - see REPLACE below.\n", "mut"))
-            else:
-                rows.append(("No possible modifier gives a clear improvement.\n", "mut"))
-        if data.get("combos"):
-            rows.append(("\n", "t"))
-            head("BEST PAIRS  (open prefix + suffix, or two of a kind)")
-            ranked = rank_entries(data["combos"], base, limit=4)
-            if ranked:
-                for i, (_, dd, de, e) in enumerate(ranked, 1):
-                    entry(i, e["label"][:110], dd, de)
-            else:
-                rows.append(("No pair gives a clear improvement.\n", "mut"))
-        for rp in data.get("replace", []):
-            rows.append(("\n", "t"))
-            head(f"REPLACE A {rp['type'].upper()}  (weakest now: {rp['removed'][:55]})")
-            ranked = rank_entries(rp.get("entries", []), base, limit=4)
-            if ranked:
-                for i, (_, dd, de, e) in enumerate(ranked, 1):
-                    entry(i, e["label"][:90], dd, de, f"  (ilvl {e.get('tier_level', '?')})")
-            else:
-                rows.append(("No replacement gives a clear improvement.\n", "mut"))
-    elif rarity == "RARE":
-        head("CRAFT")
-        rows.append(("To see craft suggestions, copy the item in game with Ctrl+Alt+C\n"
-                     "(the version with full modifier details).\n", "mut"))
+    if data.get("locked"):
+        why = "This item is corrupted or mirrored - it cannot be crafted."
     elif rarity == "UNIQUE":
-        head("CRAFT")
-        rows.append(("Unique: modifiers cannot be added.\n", "mut"))
+        why = "Unique items cannot be crafted."
+    elif rarity == "RARE" and not data.get("craftable"):
+        why = "Copy the item with Ctrl+Alt+C to see crafting options."
+    elif not data.get("bench"):
+        why = "No bench craft can be added to this item."
+    else:
+        why = "No bench craft gives a clear gain."
+    sections.append(("Do it now", "certain result", now, why))
 
-    if data.get("partial"):
-        rows.append(("\nStopped after ~30 s - the list may be incomplete.\n", "mut"))
-    if not rows:
-        rows.append(("No meaningful upgrades found for this item.\n", "mut"))
-    return rows
+    if data.get("enchants"):
+        sections.append(("Enchant", "from the Labyrinth", cards(data["enchants"],
+                         "The enchants you are offered are random.", 3), "No enchant gives a clear gain."))
+
+    if data.get("craftable") and not data.get("locked"):
+        rolls = []
+        for side, key in (("prefix", "prefixes"), ("suffix", "suffixes")):
+            rolls += cards(data.get(key, []), lambda e: f"Uses an open {side}. Best tier at item level {level} "
+                                                        f"(mod level {e.get('tier_level', '?')}).", 3)
+        rolls += cards(data.get("combos", []), "A pair: needs two open slots.", 2)
+        for part in data.get("replace", []):
+            removed = part["removed"][:60]
+            rolls += cards(part.get("entries", []), f"Only instead of your weakest {part['type'].lower()}: "
+                                                    f"{removed}.", 2)
+        rolls.sort(key=gain, reverse=True)
+        sections.append(("Worth rolling", "random result", distinct(rolls)[:6], "No random modifier gives a clear gain."))
+    return sections
 
 
 def mod_lines(analysis):
@@ -685,32 +761,24 @@ class CharacterWindow:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", 0.96)
-        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
-        frame.pack(fill="both", expand=True, padx=1, pady=1)
-        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
-        bar.pack(fill="x", padx=6, pady=(6, 4))
-        self.title = ctk.CTkLabel(bar, text="Character", font=(FONT, 11, "bold"), text_color=ACCENT)
-        self.title.pack(side="left", padx=10, pady=4)
-        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
-                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
-        for w in (bar, self.title):
-            w.bind("<Button-1>", self._start_drag)
-            w.bind("<B1-Motion>", self._do_drag)
+        frame = framed(self.win)
+        self.title, self.subtitle = title_bar(self, frame, "Character")
 
         self.tabs = ctk.CTkTabview(frame, fg_color=PANEL, height=620)
         self.tabs.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.tabs._segmented_button.configure(font=(HEAD, 14))
         t_eq, t_cfg = self.tabs.add("Equipment"), self.tabs.add("Config")
         t_health, t_w = self.tabs.add("Health"), self.tabs.add("Weights")
 
         # --- Equipment
         top = ctk.CTkFrame(t_eq, fg_color="transparent")
         top.pack(fill="x", pady=(0, 4))
-        ctk.CTkLabel(top, text="Compare new items against:", font=(FONT, 10), text_color=MUTED).pack(side="left", padx=(4, 6))
-        self.target_menu = ctk.CTkOptionMenu(top, values=["Auto (best slot)"], height=22, font=(FONT, 10), width=190,
-                                             fg_color=BG, button_color=LINE, button_hover_color="#3a4150",
+        ctk.CTkLabel(top, text="Compare new items against:", font=(FONT, 12), text_color=MUTED).pack(side="left", padx=(4, 6))
+        self.target_menu = ctk.CTkOptionMenu(top, values=["Auto (best slot)"], height=22, font=(FONT, 12), width=190,
+                                             fg_color=BG, button_color=LINE,
                                              dropdown_fg_color=PANEL, command=self._on_target)
         self.target_menu.pack(side="left")
-        ctk.CTkButton(top, text="Refresh", width=60, height=22, font=(FONT, 10), fg_color=BG, hover_color=LINE,
+        ctk.CTkButton(top, text="Refresh", width=60, height=22, font=(FONT, 12), fg_color=BG, hover_color=LINE,
                       text_color=MUTED, command=lambda: app.refresh_character_tabs(True)).pack(side="right", padx=4)
         self.eq_frame = ctk.CTkScrollableFrame(t_eq, fg_color=BG)
         self.eq_frame.pack(fill="both", expand=True)
@@ -720,27 +788,27 @@ class CharacterWindow:
         c.pack(fill="both", expand=True, padx=6, pady=4)
         ctk.CTkLabel(c, text="These are Path of Building's own configuration options. They change how DPS and EHP are "
                              "calculated, so numbers match your situation. Remembered per character.",
-                     font=(FONT, 10), text_color=MUTED, wraplength=520, justify="left").pack(anchor="w", pady=(0, 8))
+                     font=(FONT, 12), text_color=MUTED, wraplength=520, justify="left").pack(anchor="w", pady=(0, 8))
         row = ctk.CTkFrame(c, fg_color="transparent")
         row.pack(fill="x", pady=2)
-        ctk.CTkLabel(row, text="Enemy", font=(FONT, 11, "bold"), text_color=TEXT, width=70, anchor="w").pack(side="left")
-        self.enemy_menu = ctk.CTkOptionMenu(row, values=ENEMY_TYPES, height=24, font=(FONT, 11), width=150, fg_color=BG,
-                                            button_color=LINE, button_hover_color="#3a4150", dropdown_fg_color=PANEL,
+        ctk.CTkLabel(row, text="Enemy", font=(FONT, 13, "bold"), text_color=TEXT, width=70, anchor="w").pack(side="left")
+        self.enemy_menu = ctk.CTkOptionMenu(row, values=ENEMY_TYPES, height=24, font=(FONT, 13), width=150, fg_color=BG,
+                                            button_color=LINE, dropdown_fg_color=PANEL,
                                             command=lambda _v: app.on_config_change())
         self.enemy_menu.set("Pinnacle")
         self.enemy_menu.pack(side="left")
         pr = ctk.CTkFrame(c, fg_color="transparent")
         pr.pack(fill="x", pady=(6, 4))
-        ctk.CTkLabel(pr, text="Presets", font=(FONT, 10), text_color=MUTED, width=70, anchor="w").pack(side="left")
+        ctk.CTkLabel(pr, text="Presets", font=(FONT, 12), text_color=MUTED, width=70, anchor="w").pack(side="left")
         for label, enemy in PRESETS.items():
-            ctk.CTkButton(pr, text=label, height=24, font=(FONT, 10), fg_color=BG, hover_color=LINE, text_color=TEXT,
+            ctk.CTkButton(pr, text=label, height=24, font=(FONT, 12), fg_color=BG, hover_color=LINE, text_color=TEXT,
                           command=lambda e=enemy: self._preset(e)).pack(side="left", padx=3)
-        sw = ctk.CTkFrame(c, fg_color=BG, corner_radius=8)
+        sw = ctk.CTkFrame(c, fg_color=BG)
         sw.pack(fill="x", pady=(8, 4))
         for i, (var, label) in enumerate(CONFIG_SWITCHES):
             v = tk.BooleanVar(value=False)
             self.cfg_vars[var] = v
-            ctk.CTkSwitch(sw, text=label, variable=v, font=(FONT, 11), command=app.on_config_change).grid(
+            ctk.CTkSwitch(sw, text=label, variable=v, font=(FONT, 13), command=app.on_config_change).grid(
                 row=i // 2, column=i % 2, sticky="w", padx=16, pady=6)
 
         # --- Health / Weights: read-only text boxes
@@ -748,14 +816,14 @@ class CharacterWindow:
         wtop = ctk.CTkFrame(t_w, fg_color="transparent")
         wtop.pack(fill="x", pady=(0, 4))
         ctk.CTkLabel(wtop, text="What is worth looking for on a new item - typical rolls tested on an empty ring slot.",
-                     font=(FONT, 10), text_color=MUTED, wraplength=430, justify="left").pack(side="left", padx=4)
-        ctk.CTkButton(wtop, text="Recalculate", width=80, height=22, font=(FONT, 10), fg_color=BG, hover_color=LINE,
+                     font=(FONT, 12), text_color=MUTED, wraplength=430, justify="left").pack(side="left", padx=4)
+        ctk.CTkButton(wtop, text="Recalculate", width=80, height=22, font=(FONT, 12), fg_color=BG, hover_color=LINE,
                       text_color=TEXT, command=lambda: app.worker.tasks.put(("weights", None))).pack(side="right", padx=4)
         self.weights_box = self._text_tab(t_w)
 
     # ---- helpers
     def _text_tab(self, parent):
-        box = ctk.CTkTextbox(parent, font=(FONT, 11), fg_color=BG, text_color=TEXT, wrap="word", border_width=0)
+        box = ctk.CTkTextbox(parent, font=(FONT, 13), fg_color=BG, text_color=TEXT, wrap="word", border_width=0)
         box.pack(fill="both", expand=True)
         for tag, color in (("t", TEXT), ("h", ACCENT), ("mut", MUTED), ("good", GOOD), ("bad", BAD), ("warn", WARN),
                            ("info", LEVEL_COLORS["info"]), ("ok", GOOD)):
@@ -846,17 +914,17 @@ class CharacterWindow:
                 self._row(s, False)
 
     def _section(self, text):
-        ctk.CTkLabel(self.eq_frame, text=text, font=(FONT, 9, "bold"), text_color=MUTED, anchor="w").pack(
+        ctk.CTkLabel(self.eq_frame, text=text, font=(FONT, 11, "bold"), text_color=MUTED, anchor="w").pack(
             fill="x", padx=4, pady=(8, 2))
 
     def _row(self, s, weak):
-        row = ctk.CTkFrame(self.eq_frame, fg_color=PANEL, corner_radius=6)
+        row = ctk.CTkFrame(self.eq_frame, fg_color=PANEL)
         row.pack(fill="x", padx=2, pady=2)
-        ctk.CTkLabel(row, text=s["label"], width=86, anchor="w", font=(FONT, 10), text_color=MUTED).pack(
+        ctk.CTkLabel(row, text=s["label"], width=86, anchor="w", font=(FONT, 12), text_color=MUTED).pack(
             side="left", padx=(8, 2), pady=5)
         has = bool(s.get("name"))
         color = RARITY_COLORS.get(s.get("rarity"), TEXT) if has else MUTED
-        ctk.CTkLabel(row, text=(s["name"][:30] if has else "(empty)"), anchor="w", font=(FONT, 11, "bold"),
+        ctk.CTkLabel(row, text=(s["name"][:30] if has else "(empty)"), anchor="w", font=(FONT, 13, "bold"),
                      text_color=color).pack(side="left", padx=4)
         if "active" in s and has:
             var = tk.BooleanVar(value=bool(s["active"]))
@@ -867,7 +935,7 @@ class CharacterWindow:
             dps = round(s.get("dps_pct", 0), 1) + 0.0      # + 0.0 turns -0.0 into 0.0
             ehp = round(s.get("ehp_pct", 0), 1) + 0.0
             text = f"DPS {dps:+.1f}%   EHP {ehp:+.1f}%" + ("   ← weakest" if weak else "")
-            ctk.CTkLabel(row, text=text, font=(FONT, 10), text_color=WARN if weak else MUTED).pack(side="right", padx=6)
+            ctk.CTkLabel(row, text=text, font=(FONT, 12), text_color=WARN if weak else MUTED).pack(side="right", padx=6)
 
     # ---- health / weights tabs
     def set_health(self, findings):
@@ -908,19 +976,12 @@ class MapWindow:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", 0.96)
-        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
-        frame.pack(fill="both", expand=True, padx=1, pady=1)
-        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
-        bar.pack(fill="x", padx=6, pady=(6, 4))
-        title = ctk.CTkLabel(bar, text="Map check", font=(FONT, 11, "bold"), text_color=ACCENT)
-        title.pack(side="left", padx=10, pady=4)
-        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
-                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
-        for w in (bar, title):
-            w.bind("<Button-1>", self._start_drag)
-            w.bind("<B1-Motion>", self._do_drag)
+        frame = framed(self.win)
+        self.title, self.subtitle = title_bar(self, frame, "Map check")
+        ctk.CTkButton(frame, text="Close", height=34, font=(HEAD, 14), command=self.hide).pack(
+            side="bottom", fill="x", padx=8, pady=(4, 6))
         self.map_frame = ctk.CTkScrollableFrame(frame, fg_color=BG)
-        self.map_frame.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.map_frame.pack(fill="both", expand=True, padx=4, pady=(0, 2))
 
     def _start_drag(self, e):
         self._dx, self._dy = e.x, e.y
@@ -944,19 +1005,19 @@ class MapWindow:
         self.visible = False
 
     @staticmethod
-    def _map_text(parent, text, size, color, bold=False, pady=0, padx=10):
-        label = ctk.CTkLabel(parent, text=text, font=(FONT, size, "bold" if bold else "normal"), text_color=color,
-                             anchor="w", justify="left", wraplength=490)
+    def _map_text(parent, text, size, color, bold=False, pady=0, padx=10, font=FONT):
+        label = ctk.CTkLabel(parent, text=text, font=(font, size, "bold" if bold else "normal"), text_color=color,
+                             anchor="w", justify="left", wraplength=480, height=size + 8)
         label.pack(fill="x", padx=padx, pady=pady)
         return label
 
     def _map_card(self, color):
         """A card with a coloured stripe on the left; returns the frame to put the text in."""
-        card = ctk.CTkFrame(self.map_frame, fg_color=PANEL, corner_radius=8)
+        card = ctk.CTkFrame(self.map_frame, fg_color=PANEL, border_width=1, border_color=LINE)
         card.pack(fill="x", padx=2, pady=3)
-        ctk.CTkFrame(card, width=6, height=10, corner_radius=3, fg_color=color).pack(side="left", fill="y", padx=(4, 0), pady=4)
-        body = ctk.CTkFrame(card, fg_color="transparent")
-        body.pack(side="left", fill="x", expand=True, pady=4)
+        ctk.CTkFrame(card, width=4, height=10, fg_color=color).pack(side="left", fill="y", padx=(1, 0), pady=1)
+        body = ctk.CTkFrame(card, fg_color=PANEL)
+        body.pack(side="left", fill="x", expand=True, padx=(0, 2), pady=5)
         return body
 
     def set_map(self, data):
@@ -966,50 +1027,189 @@ class MapWindow:
         bad = [f for f in findings if f["level"] == "bad"]
         warn = [f for f in findings if f["level"] == "warn"]
         fine = [f for f in findings if f["level"] in ("info", "ok")]
+        self.title.configure(text=(info["name"] or "Map")[:40])
+        self.subtitle.configure(text=f"Tier {info['tier'] or '?'}  ·  map check")
 
         # --- verdict banner
-        color, headline = {"DANGEROUS": (BAD, "DANGEROUS  -  think twice"),
-                           "CAUTION": (WARN, "CAUTION  -  playable, watch out"),
-                           "SAFE": (GOOD, "SAFE  -  no risks found")}[verdict]
+        color, back, headline, hint = {
+            "DANGEROUS": (BAD, "#3a1712", "Dangerous", "think twice"),
+            "CAUTION": (WARN, "#362a10", "Caution", "playable, watch out"),
+            "SAFE": (GOOD, "#14301a", "Safe", "no risks found")}[verdict]
         if verdict == "SAFE" and unrated:
-            headline = "NO KNOWN RISKS  -  check the unrated mods"
-        banner = ctk.CTkFrame(self.map_frame, fg_color=color, corner_radius=8)
-        banner.pack(fill="x", padx=2, pady=(2, 4))
-        ctk.CTkLabel(banner, text=headline, font=(FONT, 17, "bold"), text_color="#0b0d10").pack(pady=8)
-        self._map_text(self.map_frame, f"{info['name'] or 'Map'}   ·   tier {info['tier'] or '?'}", 12, ACCENT, True)
+            headline, hint = "No known risks", "check the unrated mods"
         counts = [f"{len(bad)} dangerous", f"{len(warn)} to watch", f"{len(fine)} no problem"]
         if unrated:
             counts.append(f"{len(unrated)} not rated")
-        self._map_text(self.map_frame, "   ·   ".join(counts), 10, MUTED, pady=(0, 6))
+        banner = ctk.CTkFrame(self.map_frame, fg_color=back, border_width=1, border_color=color)
+        banner.pack(fill="x", padx=2, pady=(2, 6))
+        ctk.CTkLabel(banner, text=f"◆  {headline}  ◆", font=(HEAD, 24, "bold"), text_color=color).pack(pady=(6, 0))
+        ctk.CTkLabel(banner, text=hint + "   ·   " + "   ·   ".join(counts), font=(FONT, 12), text_color=TEXT,
+                     wraplength=480, height=18).pack(pady=(0, 6))
 
         # --- one card per risk
-        for label, group, stripe in (("DANGEROUS", bad, BAD), ("WATCH OUT", warn, WARN)):
+        for group, stripe in ((bad, BAD), (warn, WARN)):
             for f in group:
                 body = self._map_card(stripe)
-                self._map_text(body, label, 9, stripe, True)
-                self._map_text(body, f["title"], 13, TEXT, True)
+                self._map_text(body, f["title"], 15, stripe, True)
                 if f["detail"]:
-                    self._map_text(body, f["detail"], 11, TEXT)
-                self._map_text(body, f"Map mod: {f['mod']}", 9, MUTED)
+                    self._map_text(body, f["detail"], 13, TEXT)
+                self._map_text(body, f"Map mod: {f['mod']}", 11, MUTED)
 
         # --- things that do not matter: one short line each
         if fine:
-            self._map_text(self.map_frame, "NO PROBLEM FOR YOUR BUILD", 10, GOOD, True, pady=(10, 0))
+            self._map_text(self.map_frame, "No problem for your build", 14, GOOD, True, pady=(10, 0), font=HEAD)
             body = self._map_card(GOOD)
             for f in fine:
-                self._map_text(body, f["title"], 11, TEXT, True)
+                self._map_text(body, f["title"], 13, TEXT, True)
                 if f["detail"]:
-                    self._map_text(body, f["detail"], 10, MUTED, pady=(0, 3))
+                    self._map_text(body, f["detail"], 12, MUTED, pady=(0, 3))
         if unrated:
-            self._map_text(self.map_frame, "NOT RATED  -  the app does not know these, read them yourself", 10, WARN,
-                           True, pady=(10, 0))
-            body = self._map_card(MUTED)
+            self._map_text(self.map_frame, "Not rated - read these yourself", 14, WARN, True, pady=(10, 0), font=HEAD)
+            body = self._map_card(FRAME_IN)
             for mod in unrated:
-                self._map_text(body, mod, 11, TEXT)
+                self._map_text(body, mod, 13, TEXT)
         try:
             self.map_frame._parent_canvas.yview_moveto(0)      # a new map starts at the top
         except Exception:
             pass
+
+
+class UpgradeWindow:
+    """How to improve the copied item: what can be done for certain and what has to be rolled."""
+    W, H = 480, 760
+
+    def __init__(self, app):
+        self.app = app
+        self.visible = False
+        self.data = None
+        self.goal = "Balance"
+        self.win = ctk.CTkToplevel(app.root, fg_color=BG)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", 0.96)
+        frame = framed(self.win)
+        self.title, self.subtitle = title_bar(self, frame, "How to improve")
+        row = ctk.CTkFrame(frame, fg_color=BG)
+        row.pack(fill="x", padx=8, pady=(0, 4))
+        self.tabs = {}
+        for col, goal in enumerate(GOALS):
+            row.grid_columnconfigure(col, weight=1, uniform="g")
+            button = ctk.CTkButton(row, text=goal, height=34, font=(HEAD, 14), command=lambda g=goal: self.pick(g))
+            button.grid(row=0, column=col, sticky="ew", padx=(0 if col == 0 else 6, 0))
+            self.tabs[goal] = button
+        self.list = ctk.CTkScrollableFrame(frame, fg_color=BG)
+        self.list.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+
+    def _start_drag(self, e):
+        self._dx, self._dy = e.x, e.y
+
+    def _do_drag(self, e):
+        self.win.geometry(f"+{self.win.winfo_x() + e.x - self._dx}+{self.win.winfo_y() + e.y - self._dy}")
+
+    def show(self):
+        if not self.visible:
+            root = self.app.root
+            x = root.winfo_x() - self.W - 6
+            if x < 0:
+                x = max(10, root.winfo_x() + root.winfo_width() + 6)
+            self.win.geometry(f"{self.W}x{self.H}+{x}+{root.winfo_y()}")
+            self.win.deiconify()
+            self.visible = True
+        self.win.lift()
+
+    def hide(self):
+        self.win.withdraw()
+        self.visible = False
+
+    def _text(self, parent, text, size=13, color=TEXT, bold=False, pady=0):
+        ctk.CTkLabel(parent, text=text, font=(FONT, size, "bold" if bold else "normal"), text_color=color,
+                     anchor="w", justify="left", wraplength=400, height=size + 6).pack(fill="x", padx=8, pady=pady)
+
+    def _clear(self):
+        for w in self.list.winfo_children():
+            w.destroy()
+        try:
+            self.list._parent_canvas.yview_moveto(0)
+        except Exception:
+            pass
+
+    def _style_tabs(self):
+        for goal, button in self.tabs.items():
+            on = goal == self.goal
+            button.configure(fg_color=BTN if on else BG, text_color=BTN_TEXT if on else MUTED,
+                             border_color=FRAME if on else LINE)
+
+    def waiting(self, name):
+        self.data = None
+        self.subtitle.configure(text=name[:60])
+        self._style_tabs()
+        self._clear()
+        self._text(self.list, "Checking the options... this can take up to 30 seconds.", color=MUTED, pady=12)
+        self.show()
+
+    def set_data(self, name, data):
+        self.data = data
+        parts = [name[:34], f"item level {data.get('item_level') or '?'}"]
+        if data.get("craftable") and not data.get("locked"):
+            parts.append(f"open: {data.get('open_prefix', 0)} prefix, {data.get('open_suffix', 0)} suffix")
+        self.subtitle.configure(text="  ·  ".join(parts))
+        self.draw()
+
+    def pick(self, goal):
+        self.goal = goal
+        self._style_tabs()
+        if self.data:
+            self.draw()
+
+    def draw(self):
+        self._style_tabs()
+        self._clear()
+        sections = upgrade_sections(self.data, self.goal)
+        top = max([abs(c[k]) for s in sections for c in s[2] for k in ("dps", "ehp")] + [1.0])
+        for title, hint, cards, empty in sections:
+            head = ctk.CTkFrame(self.list, fg_color=BG)
+            head.pack(fill="x", padx=2, pady=(8, 2))
+            ctk.CTkLabel(head, text=title, font=(HEAD, 17, "bold"), text_color=ACCENT, height=22).pack(side="left")
+            ctk.CTkLabel(head, text=hint, font=(FONT, 12), text_color=MUTED, height=18).pack(side="right")
+            ctk.CTkFrame(self.list, height=1, fg_color=FRAME_IN).pack(fill="x", padx=2, pady=(0, 2))
+            if not cards:
+                self._text(self.list, empty, color=MUTED, pady=4)
+            for i, card in enumerate(cards):
+                self._card(card, GOOD if title == "Do it now" else WARN, i == 0, top)
+        errors = [self.data[k] for k in ("bench_error", "craft_error", "enchant_error", "anoint_error")
+                  if self.data.get(k)]
+        if errors:
+            log("Upgrade ideas:\n" + "\n".join(errors))
+            self._text(self.list, "Some options could not be checked - details are in the log file.", color=WARN,
+                       pady=(8, 0))
+        if self.data.get("partial"):
+            self._text(self.list, "Stopped after about 30 s - the list may be incomplete.", color=MUTED, pady=(8, 0))
+
+    def _card(self, card, color, best, top):
+        frame = ctk.CTkFrame(self.list, fg_color=PANEL, border_width=1, border_color=LINE)
+        frame.pack(fill="x", padx=2, pady=3)
+        ctk.CTkFrame(frame, width=4, height=10, fg_color=color).pack(side="left", fill="y", padx=(1, 0), pady=1)
+        body = ctk.CTkFrame(frame, fg_color=PANEL)
+        body.pack(side="left", fill="x", expand=True, padx=(0, 2), pady=5)
+        if best:
+            ctk.CTkLabel(body, text="◆ best", font=(HEAD, 12), text_color=color, height=14, anchor="e").pack(
+                fill="x", padx=8)
+        self._text(body, card["title"], 15, bold=True)
+        for label, value in (("DPS", card["dps"]), ("EHP", card["ehp"])):
+            row = ctk.CTkFrame(body, fg_color=PANEL)
+            row.pack(fill="x", padx=8)
+            zero = abs(value) < 0.05
+            tone = MUTED if zero else GOOD if value > 0 else BAD
+            ctk.CTkLabel(row, text=label, font=(FONT, 12), text_color=MUTED, width=34, anchor="w", height=16).pack(
+                side="left")
+            ctk.CTkLabel(row, text="—" if zero else f"{value:+.1f}%", font=(FONT, 13, "bold"), text_color=tone,
+                         width=62, anchor="e", height=16).pack(side="right")
+            bar = ctk.CTkProgressBar(row, height=6, corner_radius=0, border_width=0, fg_color=LINE,
+                                     progress_color=LINE if zero else tone)
+            bar.set(0 if zero else min(abs(value) / top, 1.0))
+            bar.pack(side="left", fill="x", expand=True, padx=8)
+        self._text(body, card["note"], 12, MUTED)
 
 
 class CompareWindow:
@@ -1024,36 +1224,27 @@ class CompareWindow:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", 0.96)
-        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
-        frame.pack(fill="both", expand=True, padx=1, pady=1)
-
-        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
-        bar.pack(fill="x", padx=6, pady=(6, 4))
-        self.title = ctk.CTkLabel(bar, text="Item analysis", font=(FONT, 11, "bold"), text_color=ACCENT)
-        self.title.pack(side="left", padx=10, pady=4)
-        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
-                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
-        for w in (bar, self.title):
-            w.bind("<Button-1>", self._start_drag)
-            w.bind("<B1-Motion>", self._do_drag)
+        frame = framed(self.win)
+        self.title, self.subtitle = title_bar(self, frame, "Item analysis")
 
         vrow = ctk.CTkFrame(frame, fg_color="transparent")
         vrow.pack(fill="x", padx=12, pady=(2, 4))
-        self.badge = ctk.CTkLabel(vrow, text="", font=(FONT, 12, "bold"), text_color="#0b0d10",
-                                  fg_color=MUTED, corner_radius=6)
+        self.badge = ctk.CTkLabel(vrow, text="", font=(FONT, 12, "bold"), text_color=BG,
+                                  fg_color=MUTED, corner_radius=0)
         self.badge.pack(side="left")
-        self.advice = ctk.CTkLabel(vrow, text="", font=(FONT, 11), text_color=MUTED)
+        self.advice = ctk.CTkLabel(vrow, text="", font=(FONT, 13), text_color=MUTED)
         self.advice.pack(side="left", padx=10)
 
         self.tabs = ctk.CTkTabview(frame, fg_color=PANEL, height=600)
         self.tabs.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        self.tabs._segmented_button.configure(font=(HEAD, 14))
         t1 = self.tabs.add("Overview")
         t2 = self.tabs.add("Modifiers")
 
         # --- Overview: tabela ze slupkami + opis slowny
         self.canvas = tk.Canvas(t1, width=740, height=300, bg=PANEL, highlightthickness=0)
         self.canvas.pack(padx=4, pady=(2, 4))
-        self.text = ctk.CTkTextbox(t1, font=(FONT, 11), fg_color=BG, text_color=TEXT, wrap="word",
+        self.text = ctk.CTkTextbox(t1, font=(FONT, 13), fg_color=BG, text_color=TEXT, wrap="word",
                                    border_width=0, height=230)
         self.text.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         for tag, color in (("h", ACCENT), ("t", TEXT), ("good", GOOD), ("bad", BAD), ("mut", MUTED)):
@@ -1064,13 +1255,13 @@ class CompareWindow:
         cols = ctk.CTkFrame(t2, fg_color="transparent")
         cols.pack(fill="both", expand=True)
         for header in ("EQUIPPED", "NEW"):
-            col = ctk.CTkFrame(cols, fg_color=BG, corner_radius=8)
+            col = ctk.CTkFrame(cols, fg_color=BG)
             col.pack(side="left", fill="both", expand=True, padx=4, pady=4)
-            ctk.CTkLabel(col, text=header, font=(FONT, 9), text_color=MUTED).pack(anchor="w", padx=10, pady=(6, 0))
+            ctk.CTkLabel(col, text=header, font=(FONT, 11), text_color=MUTED).pack(anchor="w", padx=10, pady=(6, 0))
             name = ctk.CTkLabel(col, text="", font=(FONT, 12, "bold"), text_color=ACCENT, anchor="w",
                                 wraplength=330, justify="left")
             name.pack(fill="x", padx=10)
-            box = ctk.CTkTextbox(col, font=(FONT, 11), fg_color=BG, text_color=TEXT, wrap="word", border_width=0)
+            box = ctk.CTkTextbox(col, font=(FONT, 13), fg_color=BG, text_color=TEXT, wrap="word", border_width=0)
             box.pack(fill="both", expand=True, padx=6, pady=(2, 6))
             for tag, color in (("good", GOOD), ("t", TEXT), ("mut", MUTED)):
                 box.tag_config(tag, foreground=color)
@@ -1103,15 +1294,15 @@ class CompareWindow:
         xl, xc, xn, xch = 10, 175, 300, 315          # etykieta, "aktualnie" (prawa kraw.), "po zmianie" (prawa), zmiana
         bar_mid, half = 600, 125
         for x, text, anchor in ((xl, "STAT", "w"), (xc, "CURRENT", "e"), (xn, "NEW", "e"), (xch, "CHANGE", "w")):
-            c.create_text(x, 12, text=text, anchor=anchor, fill=MUTED, font=(FONT, 8, "bold"))
+            c.create_text(x, 12, text=text, anchor=anchor, fill=MUTED, font=(FONT, 10, "bold"))
         c.create_line(8, 22, 735, 22, fill=LINE)
         c.create_line(bar_mid, 24, bar_mid, height - 2, fill=LINE)
         for i, row in enumerate(rows):
             y = 36 + row_h * i
-            c.create_text(xl, y, text=row["label"], anchor="w", fill=MUTED, font=(FONT, 9, "bold"))
-            c.create_text(xc, y, text=row["cur"], anchor="e", fill=TEXT, font=(FONT, 10))
-            c.create_text(xn, y, text=row["new"], anchor="e", fill=TEXT, font=(FONT, 10, "bold"))
-            c.create_text(xch, y, text=row["change"], anchor="w", fill=row["color"], font=(FONT, 10, "bold"))
+            c.create_text(xl, y, text=row["label"], anchor="w", fill=MUTED, font=(FONT, 11, "bold"))
+            c.create_text(xc, y, text=row["cur"], anchor="e", fill=TEXT, font=(FONT, 12))
+            c.create_text(xn, y, text=row["new"], anchor="e", fill=TEXT, font=(FONT, 12, "bold"))
+            c.create_text(xch, y, text=row["change"], anchor="w", fill=row["color"], font=(FONT, 12, "bold"))
             length = int(min(abs(row["v"]) / row["scale"], 1.0) * half)
             if length > 0:
                 xa, xb = (bar_mid, bar_mid + length) if row["v"] > 0 else (bar_mid - length, bar_mid)
@@ -1120,9 +1311,9 @@ class CompareWindow:
     def show_data(self, drop, ev, analysis_new, equipped, slot):
         equipped = equipped or {}
         eq_name = "(loading...)" if not equipped else (None if equipped.get("empty") else equipped.get("name"))
-        self.title.configure(text=f"Item analysis  ·  {slot}")
         self.badge.configure(text=f"  {ev['verdict']}  ", fg_color=ev["color"])
         self.advice.configure(text=ev["advice"])
+        self.subtitle.configure(text=f"Compared with: {slot}")
 
         self.draw_table(compare_table(ev["best"]))
         self._fill(self.text, explain(ev["best"], analysis_new, (equipped or {}).get("analysis"),
@@ -1161,17 +1352,8 @@ class StatsWindow:
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True)
         self.win.attributes("-alpha", 0.94)
-        frame = ctk.CTkFrame(self.win, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
-        frame.pack(fill="both", expand=True, padx=1, pady=1)
-        bar = ctk.CTkFrame(frame, height=30, fg_color=PANEL, corner_radius=8)
-        bar.pack(fill="x", padx=6, pady=(6, 4))
-        self.title = ctk.CTkLabel(bar, text="PoB stats", font=(FONT, 11, "bold"), text_color=ACCENT)
-        self.title.pack(side="left", padx=10, pady=4)
-        ctk.CTkButton(bar, text="✕", width=26, height=22, fg_color=BG, hover_color="#7f1d1d", text_color=MUTED,
-                      font=(FONT, 12), command=self.hide).pack(side="right", padx=4, pady=3)
-        for w in (bar, self.title):
-            w.bind("<Button-1>", self._start_drag)
-            w.bind("<B1-Motion>", self._do_drag)
+        frame = framed(self.win)
+        self.title, self.subtitle = title_bar(self, frame, "PoB stats")
         self.box = ctk.CTkTextbox(frame, font=("Consolas", 11), fg_color=BG, text_color=TEXT, wrap="none",
                                   border_width=0)
         self.box.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -1200,7 +1382,7 @@ class StatsWindow:
         self.visible = False
 
     def set_lines(self, lines, subtitle=""):
-        self.title.configure(text=f"PoB stats  ·  {subtitle}" if subtitle else "PoB stats")
+        self.subtitle.configure(text=subtitle)
         self.box.configure(state="normal")
         self.box.delete("1.0", "end")
         for ln in lines:
@@ -1223,7 +1405,8 @@ def clipboard_sequence():
 
 class App:
     def __init__(self):
-        ctk.set_appearance_mode("dark")
+        load_fonts()
+        apply_theme()
         self.root = ctk.CTk(fg_color=BG)
         self.root.title("PoE Assistant")
         self.root.overrideredirect(True)
@@ -1242,7 +1425,6 @@ class App:
         self.engine_ready = False
         self.settings_open = False
         self.eval_open = False
-        self.upg_open = False
         self.eval_mode = "detail"
         self.last_clip = ""
         self.current_drop = None
@@ -1264,6 +1446,7 @@ class App:
         self.compare_win = CompareWindow(self)
         self.char_win = CharacterWindow(self)
         self.map_win = MapWindow(self)
+        self.upg_win = UpgradeWindow(self)
         self.clip_seq = None
         self.compare_target = None
         self.resize()
@@ -1298,156 +1481,188 @@ class App:
             pass
 
     # --- male pomocnicze do budowy interfejsu
-    def label(self, parent, text="", size=11, bold=False, color=TEXT, **kw):
-        return ctk.CTkLabel(parent, text=text, font=(FONT, size, "bold" if bold else "normal"),
+    def label(self, parent, text="", size=11, bold=False, color=TEXT, font_name=FONT, **kw):
+        return ctk.CTkLabel(parent, text=text, font=(font_name, size, "bold" if bold else "normal"),
                             text_color=color, **kw)
 
     def separator(self, parent):
-        ctk.CTkFrame(parent, height=1, fg_color=LINE).pack(fill="x", padx=10, pady=6)
+        ctk.CTkFrame(parent, height=1, fg_color=FRAME_IN).pack(fill="x", padx=12, pady=5)
 
-    def cell(self, parent, col, title, value_size=15, sub=False):
-        f = ctk.CTkFrame(parent, fg_color="transparent")
-        f.grid(row=0, column=col, sticky="w", padx=(0, 6))
+    def box(self, parent, col, **kw):
+        """A bordered box in a row of equally wide columns."""
+        f = ctk.CTkFrame(parent, fg_color=PANEL, border_width=1, border_color=LINE, **kw)
+        f.grid(row=0, column=col, sticky="nsew", padx=(0 if col == 0 else 6, 0))
         parent.grid_columnconfigure(col, weight=1, uniform="c")
-        self.label(f, title, 9, color=MUTED).pack(anchor="w")
-        v = self.label(f, "—", value_size, True)
-        v.pack(anchor="w")
-        if sub:
-            s = self.label(f, "", 9, color=MUTED)
-            s.pack(anchor="w")
-            return v, s
+        return f
+
+    def stat_box(self, parent, col, title, value_size=22):
+        f = self.box(parent, col)
+        ctk.CTkLabel(f, text=title, font=(HEAD, 12), text_color=MUTED, height=16).pack(padx=4, pady=(5, 0))
+        v = ctk.CTkLabel(f, text="—", font=(FONT, value_size, "bold"), text_color=TEXT, height=value_size + 8)
+        v.pack(padx=4, pady=(0, 4))
         return v
+
+    def res_box(self, parent, col, title, color):
+        f = self.box(parent, col)
+        ctk.CTkFrame(f, height=3, fg_color=color).pack(fill="x", padx=1, pady=(1, 0))
+        ctk.CTkLabel(f, text=title, font=(FONT, 11), text_color=MUTED, height=14).pack(padx=2, pady=(2, 0))
+        v = ctk.CTkLabel(f, text="—", font=(FONT, 17, "bold"), text_color=color, height=22)
+        v.pack(padx=2)
+        total = ctk.CTkLabel(f, text=" ", font=(FONT, 11), text_color=MUTED, height=14)
+        total.pack(padx=2, pady=(0, 4))
+        return v, total
 
     # --- interfejs
     def build_ui(self):
-        self.main_frame = ctk.CTkFrame(self.root, corner_radius=10, border_width=1, border_color=LINE, fg_color=BG)
-        self.main_frame.pack(fill="both", expand=True, padx=1, pady=1)
+        self.main_frame = framed(self.root)
+        self.outer_frame = self.main_frame.master.master
 
         # pasek gorny
-        top = ctk.CTkFrame(self.main_frame, height=34, fg_color=PANEL, corner_radius=8)
-        top.pack(fill="x", padx=6, pady=(6, 4))
-        grip = self.label(top, "⠿", 15, color=MUTED, width=20)
-        grip.pack(side="left", padx=(6, 2))
+        top = ctk.CTkFrame(self.main_frame, fg_color=BG)
+        top.pack(fill="x", padx=8, pady=(4, 0))
+        grip = self.label(top, "◆", 12, color=FRAME, width=18)
+        grip.pack(side="left", padx=(0, 4))
         for w in (grip, top):
             w.bind("<Button-1>", self.start_drag)
             w.bind("<B1-Motion>", self.do_drag)
             w.bind("<ButtonRelease-1>", lambda e: self.save_config())
         self.char_menu = ctk.CTkOptionMenu(
-            top, values=["(loading)"], command=self.on_switch_character, width=190, height=24,
-            font=(FONT, 11, "bold"), fg_color=BG, button_color=LINE, button_hover_color="#3a4150",
-            dropdown_fg_color=PANEL)
-        self.char_menu.pack(side="left", padx=4, pady=4)
-        for text, cmd, hover in (("✕", self.close, "#7f1d1d"), ("≡", self.toggle_settings, LINE),
-                                 ("↻", self.start_sync, LINE), ("Stats", self.toggle_stats, LINE),
-                                 ("Character", self.toggle_character, LINE)):
-            ctk.CTkButton(top, text=text, width=28 if len(text) == 1 else 8 * len(text) + 12, height=24, fg_color=BG, hover_color=hover,
-                          text_color=MUTED, font=(FONT, 12), command=cmd).pack(side="right", padx=2)
+            top, values=["(loading)"], command=self.on_switch_character, width=270, height=30,
+            font=(HEAD, 17, "bold"), fg_color=BG, button_color=BG, text_color=ACCENT)
+        self.char_menu.pack(side="left")
+        close_button(top, self.close).pack(side="right")
+        for text, cmd in (("≡", self.toggle_settings), ("↻", self.start_sync)):
+            ctk.CTkButton(top, text=text, width=30, height=30, fg_color=PANEL, font=(FONT, 15),
+                          command=cmd).pack(side="right", padx=(0, 4))
+        ctk.CTkFrame(self.main_frame, height=1, fg_color=FRAME).pack(fill="x", padx=8, pady=(4, 6))
 
         # statystyki
-        stats = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        stats.pack(fill="x", padx=12, pady=(2, 0))
-        row1 = ctk.CTkFrame(stats, fg_color="transparent")
+        stats = ctk.CTkFrame(self.main_frame, fg_color=BG)
+        stats.pack(fill="x", padx=8)
+        row1 = ctk.CTkFrame(stats, fg_color=BG)
         row1.pack(fill="x")
-        self.v_dps = self.cell(row1, 0, "DPS")
-        self.v_ehp = self.cell(row1, 1, "EHP")
-        self.v_life = self.cell(row1, 2, "LIFE")
-        self.v_es = self.cell(row1, 3, "ES")
-        row2 = ctk.CTkFrame(stats, fg_color="transparent")
-        row2.pack(fill="x", pady=(4, 0))
-        self.v_fire = self.cell(row2, 0, "FIRE", 13)
-        self.v_cold = self.cell(row2, 1, "COLD", 13)
-        self.v_light = self.cell(row2, 2, "LIGHTNING", 13)
-        self.v_chaos = self.cell(row2, 3, "CHAOS", 13)
+        self.v_dps = self.stat_box(row1, 0, "Damage per second")
+        self.v_ehp = self.stat_box(row1, 1, "Effective hit pool")
+        row2 = ctk.CTkFrame(stats, fg_color=PANEL, border_width=1, border_color=LINE)
+        row2.pack(fill="x", pady=(6, 0))
+        self.v_life = self.label(row2, "Life —", 14, True, LIFE_COLOR)
+        self.v_life.pack(side="left", padx=14, pady=3)
+        self.v_es = self.label(row2, "Energy Shield —", 14, True, ES_COLOR)
+        self.v_es.pack(side="right", padx=14, pady=3)
+        row3 = ctk.CTkFrame(stats, fg_color=BG)
+        row3.pack(fill="x", pady=(6, 0))
+        self.v_fire = self.res_box(row3, 0, "Fire", RES_COLORS["FIRE"])
+        self.v_cold = self.res_box(row3, 1, "Cold", RES_COLORS["COLD"])
+        self.v_light = self.res_box(row3, 2, "Lightning", RES_COLORS["LIGHT"])
+        self.v_chaos = self.res_box(row3, 3, "Chaos", RES_COLORS["CHAOS"])
 
-        skill_row = ctk.CTkFrame(self.main_frame, fg_color="transparent")
-        skill_row.pack(fill="x", padx=12, pady=(8, 0))
-        self.label(skill_row, "Skill", 9, color=MUTED).pack(side="left", padx=(0, 8))
+        skill_row = ctk.CTkFrame(self.main_frame, fg_color=BG)
+        skill_row.pack(fill="x", padx=8, pady=(6, 0))
+        self.label(skill_row, "Skill", 13, color=MUTED, font_name=HEAD).pack(side="left", padx=(0, 8))
         self.skill_menu = ctk.CTkOptionMenu(
-            skill_row, values=["(none)"], command=self.on_skill_change, height=22, font=(FONT, 10),
-            fg_color=PANEL, button_color=LINE, button_hover_color="#3a4150", dropdown_fg_color=PANEL)
+            skill_row, values=["(none)"], command=self.on_skill_change, height=26, font=(FONT, 12))
         self.skill_menu.pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(skill_row, text="Detect", width=52, height=22, font=(FONT, 10), fg_color=PANEL,
-                      hover_color=LINE, text_color=MUTED, command=self.detect_skills).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(skill_row, text="Detect", width=60, height=26, font=(FONT, 12),
+                      command=self.detect_skills).pack(side="left", padx=(6, 0))
 
-        self.lbl_status = self.label(self.main_frame, "", 9, color=MUTED, anchor="w")
-        self.lbl_status.pack(fill="x", padx=14, pady=(4, 4))
+        self.lbl_status = self.label(self.main_frame, "", 11, color=MUTED, anchor="w", height=16)
+        self.lbl_status.pack(fill="x", padx=10, pady=(3, 3))
+
+        nav = ctk.CTkFrame(self.main_frame, fg_color=BG)
+        nav.pack(side="bottom", fill="x", padx=8, pady=(2, 6))
+        for col, (text, cmd) in enumerate((("Character", self.toggle_character), ("Stats", self.toggle_stats))):
+            nav.grid_columnconfigure(col, weight=1, uniform="n")
+            ctk.CTkButton(nav, text=text, height=32, font=(HEAD, 14), command=cmd).grid(
+                row=0, column=col, sticky="ew", padx=(0 if col == 0 else 6, 0))
 
         # panel oceny przedmiotu
-        self.eval_frame = ctk.CTkFrame(self.main_frame, fg_color=PANEL, corner_radius=8)
-        self.lbl_e_title = self.label(self.eval_frame, "", 13, True, ACCENT, anchor="w")
-        self.lbl_e_title.pack(fill="x", padx=12, pady=(8, 0))
-        self.lbl_e_where = self.label(self.eval_frame, "", 9, color=MUTED, anchor="w")
-        self.lbl_e_where.pack(fill="x", padx=12)
+        self.eval_frame = ctk.CTkFrame(self.main_frame, fg_color=CARD, border_width=1, border_color=CARD_EDGE)
+        head = ctk.CTkFrame(self.eval_frame, fg_color=BTN)
+        head.pack(fill="x", padx=1, pady=(1, 0))
+        self.lbl_e_title = ctk.CTkLabel(head, text="", font=(HEAD, 16, "bold"), text_color=HIGHLIGHT,
+                                        wraplength=420, height=30)
+        self.lbl_e_title.pack(padx=8, pady=2)
+        ctk.CTkFrame(self.eval_frame, height=1, fg_color=CARD_EDGE).pack(fill="x", padx=1)
 
-        self.body = ctk.CTkFrame(self.eval_frame, fg_color="transparent")
-        self.body.pack(fill="x")
-        self.lbl_e_msg = self.label(self.body, "", 11, color=TEXT, anchor="w", justify="left", wraplength=420)
-        self.detail = ctk.CTkFrame(self.body, fg_color="transparent")
-        vrow = ctk.CTkFrame(self.detail, fg_color="transparent")
-        vrow.pack(fill="x", padx=12, pady=(6, 4))
-        self.badge = ctk.CTkLabel(vrow, text="", font=(FONT, 11, "bold"), text_color="#0b0d10",
-                                  fg_color=MUTED, corner_radius=6)
-        self.badge.pack(side="left")
-        self.lbl_e_advice = self.label(vrow, "", 10, color=MUTED)
-        self.lbl_e_advice.pack(side="left", padx=10)
-
-        g1 = ctk.CTkFrame(self.detail, fg_color="transparent")
-        g1.pack(fill="x", padx=12)
-        self.d_dps, self.s_dps = self.cell(g1, 0, "ΔDPS", 13, sub=True)
-        self.d_ehp, self.s_ehp = self.cell(g1, 1, "ΔEHP", 13, sub=True)
-        self.d_life, self.s_life = self.cell(g1, 2, "ΔLIFE", 13, sub=True)
-        g2 = ctk.CTkFrame(self.detail, fg_color="transparent")
-        g2.pack(fill="x", padx=12, pady=(4, 0))
-        self.d_fire = self.cell(g2, 0, "FIRE", 12)
-        self.d_cold = self.cell(g2, 1, "COLD", 12)
-        self.d_light = self.cell(g2, 2, "LIGHTNING", 12)
-        self.d_chaos = self.cell(g2, 3, "CHAOS", 12)
-
-        self.lbl_e_stats = self.label(self.detail, "", 9, color=MUTED, anchor="w", justify="left", wraplength=420)
-        self.lbl_e_stats.pack(fill="x", padx=12, pady=(4, 0))
+        self.body = ctk.CTkFrame(self.eval_frame, fg_color=CARD)
+        self.body.pack(fill="x", padx=2)
+        self.lbl_e_msg = self.label(self.body, "", 13, color=TEXT, justify="center", wraplength=410)
+        self.detail = ctk.CTkFrame(self.body, fg_color=CARD)
+        self.badge = ctk.CTkLabel(self.detail, text="", font=(HEAD, 22, "bold"), text_color=MUTED, height=30)
+        self.badge.pack(pady=(4, 0))
+        self.lbl_e_advice = self.label(self.detail, "", 12, color=TEXT, height=16)
+        self.lbl_e_advice.pack()
+        self.lbl_e_where = self.label(self.detail, "", 12, color=MUTED, height=16)
+        self.lbl_e_where.pack(pady=(0, 4))
+        self.rows_frame = ctk.CTkFrame(self.detail, fg_color=CARD)
+        self.rows_frame.pack(fill="x", padx=12)
+        self.lbl_e_stats = self.label(self.detail, "", 11, color=MUTED, anchor="w", justify="left", wraplength=410)
+        self.lbl_e_stats.pack(fill="x", padx=12, pady=(2, 0))
         self.separator(self.detail)
-        self.lbl_e_notes = self.label(self.detail, "", 10, color=TEXT, anchor="w", justify="left", wraplength=420)
-        self.lbl_e_notes.pack(fill="x", padx=12, pady=(0, 4))
+        self.lbl_e_notes = self.label(self.detail, "", 12, color=TEXT, anchor="w", justify="left", wraplength=410)
+        self.lbl_e_notes.pack(fill="x", padx=12, pady=(0, 2))
 
-        btns = ctk.CTkFrame(self.eval_frame, fg_color="transparent")
-        btns.pack(fill="x", padx=12, pady=(2, 8))
-        self.btn_upg = ctk.CTkButton(btns, text="Upgrade ideas", height=26, font=(FONT, 10, "bold"),
-                                     fg_color=ACCENT, hover_color="#c98f26", text_color="#0b0d10",
+        btns = self.eval_buttons = ctk.CTkFrame(self.eval_frame, fg_color=CARD)
+        btns.pack(fill="x", padx=8, pady=(2, 8))
+        ctk.CTkButton(btns, text="Full comparison", height=30, font=(HEAD, 13), width=150,
+                      command=self.open_compare).pack(side="left")
+        self.btn_upg = ctk.CTkButton(btns, text="How to improve", height=30, font=(HEAD, 13), width=150,
                                      command=self.request_upgrades)
-        self.btn_upg.pack(side="left")
-        ctk.CTkButton(btns, text="Compare", height=26, width=76, font=(FONT, 10, "bold"), fg_color=PANEL,
-                      hover_color=LINE, text_color=TEXT, command=self.open_compare).pack(side="left", padx=(6, 0))
-        ctk.CTkButton(btns, text="Collapse", height=26, width=60, font=(FONT, 10), fg_color=BG,
-                      hover_color=LINE, text_color=MUTED, command=self.collapse_eval).pack(side="right")
-
-        self.upg_box = ctk.CTkTextbox(self.eval_frame, height=210, font=(FONT, 11), fg_color=BG,
-                                      text_color=TEXT, wrap="word", border_width=0)
-        for tag, color in (("h", ACCENT), ("t", TEXT), ("good", GOOD), ("mut", MUTED)):
-            self.upg_box.tag_config(tag, foreground=color)
+        self.btn_upg.pack(side="left", padx=(6, 0))
+        ctk.CTkButton(btns, text="Collapse", height=30, width=80, font=(FONT, 12), fg_color=CARD,
+                      text_color=MUTED, command=self.collapse_eval).pack(side="right")
 
         # ustawienia
-        self.settings_frame = ctk.CTkFrame(self.main_frame, fg_color=PANEL, corner_radius=8)
-        self.label(self.settings_frame, "PoE account (e.g. Name#1234)", 10, color=MUTED).pack(pady=(6, 0))
-        self.entry_account = ctk.CTkEntry(self.settings_frame, width=220, height=24, font=(FONT, 11))
+        self.settings_frame = ctk.CTkFrame(self.main_frame, fg_color=PANEL, border_width=1, border_color=LINE)
+        self.label(self.settings_frame, "PoE account (e.g. Name#1234)", 12, color=MUTED).pack(pady=(6, 0))
+        self.entry_account = ctk.CTkEntry(self.settings_frame, width=220, height=28, font=(FONT, 13))
         self.entry_account.insert(0, self.account)
         self.entry_account.pack(pady=(2, 4))
-        ctk.CTkButton(self.settings_frame, text="Save and load characters", font=(FONT, 10, "bold"), height=24,
-                      fg_color="#16a34a", hover_color="#15803d", command=self.change_account).pack(pady=(0, 6))
-        self.lbl_versions = self.label(self.settings_frame, "Path of Building: loading...", 8, color=MUTED,
-                                       wraplength=440, justify="left")
+        ctk.CTkButton(self.settings_frame, text="Save and load characters", font=(HEAD, 13), height=30,
+                      command=self.change_account).pack(pady=(0, 6))
+        self.lbl_versions = self.label(self.settings_frame, "Path of Building: loading...", 10, color=MUTED,
+                                       wraplength=420, justify="left")
         self.lbl_versions.pack(pady=(0, 2), padx=8)
-        self.label(self.settings_frame, f"v{APP_VERSION}  ·  data folder: {DATA_DIR}", 8, color=MUTED,
-                   wraplength=440, justify="left").pack(pady=(0, 2), padx=8)
-        self.label(self.settings_frame, f"by VanderoSkyo  ·  {GGG_NOTICE}", 8, color=MUTED,
-                   wraplength=440, justify="left").pack(pady=(0, 6), padx=8)
+        self.label(self.settings_frame, f"v{APP_VERSION}  ·  data folder: {DATA_DIR}", 10, color=MUTED,
+                   wraplength=420, justify="left").pack(pady=(0, 2), padx=8)
+        self.label(self.settings_frame, f"by VanderoSkyo  ·  {GGG_NOTICE}", 10, color=MUTED,
+                   wraplength=420, justify="left").pack(pady=(0, 6), padx=8)
         self.auto_var = tk.BooleanVar(value=self.cfg.get("auto_compare", True))
-        ctk.CTkSwitch(self.settings_frame, text="Open item analysis automatically", font=(FONT, 10),
+        ctk.CTkSwitch(self.settings_frame, text="Open item analysis automatically", font=(FONT, 12),
                       variable=self.auto_var, command=self.on_auto_toggle).pack(pady=(0, 8))
+
+    def eval_rows(self, best):
+        """Before -> after -> change, the changed values first. DPS, EHP and Life are always listed."""
+        names = {"DPS": "DPS", "EHP": "Effective hit pool", "LIFE": "Life", "ES": "Energy Shield", "MANA": "Mana",
+                 "FIRE": "Fire resistance", "COLD": "Cold resistance", "LIGHTNING": "Lightning resistance",
+                 "CHAOS": "Chaos resistance"}
+        rows = [r for r in compare_table(best) if r["label"] in names
+                and (r["label"] in ("DPS", "EHP", "LIFE") or r["color"] != MUTED)]
+        order = ["EHP", "DPS", "FIRE", "COLD", "LIGHTNING", "CHAOS", "LIFE", "ES", "MANA"]     # most important first
+        rows.sort(key=lambda r: (r["color"] == MUTED, order.index(r["label"])))
+        for w in self.rows_frame.winfo_children():
+            w.destroy()
+        self.rows_frame.grid_columnconfigure(0, weight=1)
+        for i, r in enumerate(rows):
+            line = 2 * i
+            ctk.CTkFrame(self.rows_frame, height=1, fg_color="#2c2418").grid(row=line, column=0, columnspan=3, sticky="ew")
+            # resistances over the cap make long texts, so before/after go under each other
+            cur, new = r["cur"], r["new"]
+            arrow = "\n→ " if len(cur) + len(new) > 16 else "  →  "
+            change = r["change"].split("  (")[0]          # the percentage is in the full comparison
+            if r["color"] == MUTED and change in ("+0", "-0"):
+                change = "—"
+            for col, text, color, anchor, bold in ((0, names[r["label"]], TEXT, "w", False),
+                                                   (1, f"{cur}{arrow}{new}", MUTED, "e", False),
+                                                   (2, change, r["color"], "e", True)):
+                ctk.CTkLabel(self.rows_frame, text=text, font=(FONT, 13, "bold" if bold else "normal"),
+                             text_color=color, anchor=anchor, justify="right", height=22,
+                             width=(130, 160, 92)[col]).grid(row=line + 1, column=col, sticky="ew")
 
     def resize(self):
         # wysokosc dopasowana do zawartosci (zamiast recznych liczb, przez ktore ucinalo przyciski)
         self.root.update_idletasks()
-        h = self.main_frame.winfo_reqheight() + 6
+        h = self.outer_frame.winfo_reqheight()
         self.root.geometry(f"480x{h}")
 
     def set_status(self, text, color=MUTED):
@@ -1463,7 +1678,7 @@ class App:
 
     def close(self):
         self.save_config()
-        for w in (self.stats_win, self.compare_win, self.char_win, self.map_win):
+        for w in (self.stats_win, self.compare_win, self.char_win, self.map_win, self.upg_win):
             try:
                 w.win.destroy()
             except Exception:
@@ -1539,20 +1754,15 @@ class App:
         if self.settings_open:
             self.settings_frame.pack_forget()
         else:
-            self.settings_frame.pack(fill="x", padx=6, pady=4)
+            self.settings_frame.pack(fill="x", padx=8, pady=(0, 6))
         self.settings_open = not self.settings_open
         self.resize()
 
     def collapse_eval(self):
         self.eval_frame.pack_forget()
         self.eval_open = False
-        self.hide_upgrades()
+        self.upg_win.hide()
         self.resize()
-
-    def hide_upgrades(self):
-        if self.upg_open:
-            self.upg_box.pack_forget()
-            self.upg_open = False
 
     # --- postacie
     def load_characters(self):
@@ -1613,13 +1823,14 @@ class App:
     def show_stats(self, st):
         self.v_dps.configure(text=f"{st['DPS']:,.0f}")
         self.v_ehp.configure(text=f"{st['EHP']:,.0f}")
-        self.v_life.configure(text=f"{st['LIFE']:,.0f}")
-        self.v_es.configure(text=f"{st['ES']:,.0f}")
-        for lbl, key in ((self.v_fire, "FIRE"), (self.v_cold, "COLD"), (self.v_light, "LIGHT")):
-            lbl.configure(text=fmt_res(st[key], st.get(key + "_T", st[key])),
-                          text_color=TEXT if st[key] >= 75 else WARN)
-        self.v_chaos.configure(text=fmt_res(st["CHAOS"], st.get("CHAOS_T", st["CHAOS"])),
-                               text_color=TEXT if st["CHAOS"] >= 0 else BAD)
+        self.v_life.configure(text=f"Life {st['LIFE']:,.0f}")
+        self.v_es.configure(text=f"Energy Shield {st['ES']:,.0f}")
+        for (value, total), key in ((self.v_fire, "FIRE"), (self.v_cold, "COLD"), (self.v_light, "LIGHT"),
+                                    (self.v_chaos, "CHAOS")):
+            low = st[key] < (0 if key == "CHAOS" else 75)
+            full = st.get(key + "_T", st[key])
+            value.configure(text=("⚠ " if low else "") + f"{st[key]:.0f}%")
+            total.configure(text=f"({full:.0f}%)", text_color=BAD if low else MUTED)
 
     def show_skills(self, skills, current):
         # ukrywamy tylko te, ktorych DPS jest znany i rowny 0; reszta (jeszcze nie liczona) zostaje na liscie
@@ -1655,51 +1866,35 @@ class App:
         self.skill_menu.set(new)
 
     # --- ocena przedmiotu
-    def set_delta(self, lbl, value, suffix="", dec=1, eps=EPS):
-        lbl.configure(text=f"{value:+.{dec}f}{suffix}", text_color=delta_color(value, eps))
-
-    def set_delta_res(self, lbl, d_cap, d_total):
-        text = f"{d_cap:+.0f}%"
-        if round(d_total) != round(d_cap):
-            text += f" ({d_total:+.0f}%)"
-        color = delta_color(d_cap, 0.5) if round(d_cap) != 0 else MUTED
-        lbl.configure(text=text, text_color=color)
-
     def show_eval_frame(self):
         if not self.eval_open:
-            self.eval_frame.pack(fill="x", padx=6, pady=(0, 6))
+            self.eval_frame.pack(fill="x", padx=8, pady=(0, 6))
             self.eval_open = True
 
     def show_evaluation(self, data):
         drop, results = data["drop"], data["results"]
         ev = evaluate(results)
         best = ev["best"]
-        b, n = best["r"]["base"], best["r"]["new"]
         self.current_drop = drop
         self.best_slot = best["r"]["slot"]
         self.last_results = results
         self.last_analysis = None
         self.dead_lines = []
-        self.hide_upgrades()
-        self.btn_upg.configure(state="normal", text="Upgrade ideas")
+        self.upg_win.hide()
+        self.btn_upg.configure(state="normal", text="How to improve")
 
         self.lbl_e_msg.pack_forget()
+        self.eval_buttons.pack(fill="x", padx=8, pady=(2, 8))
         self.eval_mode = "detail"
-        self.lbl_e_title.configure(text=drop["name"][:52])
+        self.lbl_e_title.configure(text=drop["name"][:60])
         self.lbl_e_where.configure(text=ev["where"])
-        self.badge.configure(text=f"  {ev['verdict']}  ", fg_color=ev["color"])
+        self.badge.configure(text=f"◆  {ev['verdict'].capitalize()}  ◆",
+                             text_color=ev["color"])
         self.lbl_e_advice.configure(text=ev["advice"])
-        self.set_delta(self.d_dps, best["d_dps"], "%")
-        self.set_delta(self.d_ehp, best["d_ehp"], "%")
-        self.set_delta(self.d_life, n["life"] - b["life"], "", 0, 0.5)
-        self.s_dps.configure(text=f"{b['dps']:,.0f} → {n['dps']:,.0f}")
-        self.s_ehp.configure(text=f"{b['ehp']:,.0f} → {n['ehp']:,.0f}")
-        self.s_life.configure(text=f"{b['life']:,.0f} → {n['life']:,.0f}")
-        for lbl, key in ((self.d_fire, "fire"), (self.d_cold, "cold"), (self.d_light, "light"), (self.d_chaos, "chaos")):
-            d_cap = n[key] - b[key]
-            d_tot = n.get(key + "_total", n[key]) - b.get(key + "_total", b[key])
-            self.set_delta_res(lbl, d_cap, d_tot)
-        self.lbl_e_stats.configure(text=ev["stats"])
+        self.eval_rows(best)
+        # ES and Mana already have their own rows
+        other = "   ".join(p for p in ev["stats"].split("   ") if not p.startswith(("ES ", "Mana ")))
+        self.lbl_e_stats.configure(text=other, height=16 if other else 1)
         self.lbl_e_notes.configure(text="Analysing modifiers...")
         self.detail.pack(fill="x")
         self.show_eval_frame()
@@ -1716,19 +1911,20 @@ class App:
 
     def show_message(self, title, text):
         self.current_drop = None
-        self.hide_upgrades()
+        self.upg_win.hide()
         self.detail.pack_forget()
         self.eval_mode = "msg"
         self.lbl_e_title.configure(text=title)
-        self.lbl_e_where.configure(text="")
         self.lbl_e_msg.configure(text=text)
-        self.lbl_e_msg.pack(fill="x", padx=12, pady=(4, 6))
+        self.lbl_e_msg.pack(fill="x", padx=12, pady=(8, 8))
+        self.eval_buttons.pack_forget()
         self.show_eval_frame()
         self.resize()
 
     # --- porownanie obok siebie
     def open_compare(self):
         self.map_win.hide()
+        self.upg_win.hide()
         if not self.current_drop or not self.best_slot:
             return
         if self.best_slot in self.equipped_cache:
@@ -1750,25 +1946,19 @@ class App:
     def request_upgrades(self):
         if not self.current_drop or not self.best_slot:
             return
-        self.btn_upg.configure(state="disabled", text="Calculating... (up to ~30 s)")
+        self.compare_win.hide()                 # they share the same place on screen
+        self.map_win.hide()
+        self.btn_upg.configure(state="disabled", text="Checking...")
         self.set_status("Calculating upgrade ideas...", MUTED)
+        self.upg_win.waiting(self.current_drop["name"])
         self.worker.tasks.put(("upgrades", (self.current_drop, self.best_slot)))
 
     def show_upgrades(self, data):
         if not self.current_drop or data["drop"]["raw"] != self.current_drop["raw"]:
             return
-        self.btn_upg.configure(state="normal", text="Upgrade ideas")
-        rows = build_upgrade_report(data["data"], self.dead_lines)
-        self.upg_box.configure(state="normal")
-        self.upg_box.delete("1.0", "end")
-        for text, tag in rows:
-            self.upg_box.insert("end", text, tag)
-        self.upg_box.configure(state="disabled")
-        if not self.upg_open:
-            self.upg_box.pack(fill="x", padx=10, pady=(0, 8))
-            self.upg_open = True
+        self.btn_upg.configure(state="normal", text="How to improve")
+        self.upg_win.set_data(self.current_drop["name"], data["data"])
         self.set_status(f"{self.current_char} · {time.strftime('%H:%M:%S')}", MUTED)
-        self.resize()
 
     # --- odbior wynikow z watku PoB
     def process_results(self):
@@ -1850,7 +2040,8 @@ class App:
         elif kind == "weights":
             self.char_win.set_weights(data)
         elif kind == "map":
-            self.compare_win.hide()               # both pop up in the same place
+            self.compare_win.hide()               # they all pop up in the same place
+            self.upg_win.hide()
             self.map_win.set_map(data)
             self.map_win.show()
             self.set_status(f"Map rated for your build: {data['verdict']}", MUTED)
@@ -1886,7 +2077,7 @@ class App:
             if where == "equipped":
                 self.compare_pending = False
             if where in ("compare", "upgrades"):
-                self.btn_upg.configure(state="normal", text="Upgrade ideas")
+                self.btn_upg.configure(state="normal", text="How to improve")
                 if where == "compare":
                     self.show_message("Could not evaluate the item", msg)
 
@@ -1946,6 +2137,8 @@ def run_selftest():
         from pob_engine import LuaRuntime
         lua = LuaRuntime()
         assert lua.eval("1 + 1") == 2
+        missing = [n for n in FONT_FILES if not os.path.isfile(os.path.join(font_dir(), n))]
+        assert not missing, f"fonts missing from the build: {missing}"
         info.append("luajit=" + str(lua.eval("jit and jit.version or ''")))
         info.append("safe_navigation=" + str(lua.eval("loadstring('local a = nil local b = a?.x') ~= nil")))
     except Exception:

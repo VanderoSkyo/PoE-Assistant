@@ -8,7 +8,7 @@ if not exist ".venv\Scripts\python.exe" goto :noenv
 
 ".venv\Scripts\python.exe" -m pip install pyinstaller
 if errorlevel 1 goto :fail
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater poe_assistant.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater --add-data "fonts;fonts" poe_assistant.py
 if errorlevel 1 goto :fail
 ".venv\Scripts\python.exe" tools\collect_licenses.py "dist\PoE Assistant"
 if errorlevel 1 goto :fail
