@@ -24,7 +24,7 @@ jobs:
           pip install --only-binary lupa -r requirements.txt pyinstaller
 
       - name: Build with PyInstaller
-        run: pyinstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater poe_assistant.py
+        run: pyinstaller --noconfirm --clean --windowed --onedir --name "PoE Assistant" --collect-all customtkinter --collect-all lupa --hidden-import pob_engine --hidden-import pob_updater --add-data "fonts;fonts" poe_assistant.py
 
       - name: Add license texts
         run: python tools/collect_licenses.py "dist/PoE Assistant"

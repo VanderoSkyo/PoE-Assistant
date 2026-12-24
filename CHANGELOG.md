@@ -8,3 +8,6 @@
 - Flask and jewel comparison.
 - Newer Path of Building versions work (LuaJIT from lupa 2.9); faster, smaller download of its data.
 - License texts are included in the installer.
+- "How to improve" window: certain changes (crafting bench, anointing) shown apart from random rolls, with
+  Balance / Damage / Defence sorting. Bench modifiers already on an item now count as taken slots.
+- New look: dark stone and gold, after the in-game item tooltips, with bundled Alegreya fonts.

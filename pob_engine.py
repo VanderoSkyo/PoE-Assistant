@@ -878,9 +878,81 @@ function SuggestUpgrades(raw, slotName)
     end)
     if not okA then res.anoint_error = tostring(errA) end
 
-    -- 3) Craft: pojedyncze modyfikatory, najlepsze pary oraz zamiana najslabszego modyfikatora
+    -- what the copied text says about the item: how many prefixes/suffixes are really taken (bench mods included)
+    local info = { headers = false, Prefix = 0, Suffix = 0, benchPrefix = 0, benchSuffix = 0,
+                   locked = false, multi = raw:find("Can have up to 3 Crafted Modifiers", 1, true) ~= nil }
+    for line in raw:gmatch("[^\n]+") do
+        if line:match("^{ ") then
+            info.headers = true
+            local head = line:match('^{ ([^"}]-)Modifier')
+            local side = head and (head:find("Prefix") and "Prefix" or head:find("Suffix") and "Suffix")
+            if side then
+                info[side] = info[side] + 1
+                if head:find("Crafted") then info["bench" .. side] = info["bench" .. side] + 1 end
+            end
+        elseif line == "Corrupted" or line == "Mirrored" then
+            info.locked = true
+        end
+    end
+    res.locked = info.locked
+    res.bench = {}
+
+    -- 3) Crafting bench: modifiers that can be added for certain
+    local okB, errB = pcall(function()
+        if info.locked or not (info.headers and item.crafted and item.rarity == "RARE" and item.affixes) then return end
+        local used = info.benchPrefix + info.benchSuffix
+        local replacing = used > 0 and not info.multi
+        if info.multi and used >= 3 then return end
+        res.bench_replaces = replacing
+        local open, excluded, present = {}, {}, {}
+        for side, listName in pairs({ Prefix = "prefixes", Suffix = "suffixes" }) do
+            local limit = item[listName].limit or ((item.affixLimit or 6) / 2)
+            open[side] = limit - info[side] + (replacing and info["bench" .. side] or 0)
+            for i = 1, limit do
+                local a = item[listName][i]
+                local mod = a and item.affixes[a.modId]
+                if mod and mod.group then excluded[mod.group] = true end
+            end
+        end
+        res.open_prefix = math.max(0, info.Prefix and (open.Prefix - (replacing and info.benchPrefix or 0)) or 0)
+        res.open_suffix = math.max(0, info.Suffix and (open.Suffix - (replacing and info.benchSuffix or 0)) or 0)
+        local function template(line) return (line:gsub("[%d%.%(%)%-%+]+", "#")) end
+        for _, ml in ipairs(item.explicitModLines) do
+            if not (replacing and ml.crafted) then present[template(ml.line)] = true end
+        end
+        local best = {}
+        for _, craft in ipairs(data.masterMods or {}) do
+            if craft.types[item.type] and (open[craft.type] or 0) > 0 and not excluded[craft.group]
+               and not present[template(craft[1])] then
+                local key = craft.type .. (craft.group or "") .. template(craft[1])
+                if not best[key] or craft.level > best[key].level then best[key] = craft end
+            end
+        end
+        for _, craft in pairs(best) do
+            if not timeLeft() then res.partial = true break end
+            local ok, out = pcall(function()
+                local it = new("Item"):Item(item:BuildRaw())
+                if replacing then
+                    for i = #it.explicitModLines, 1, -1 do
+                        if it.explicitModLines[i].crafted then table.remove(it.explicitModLines, i) end
+                    end
+                end
+                for _, line in ipairs(craft) do
+                    table.insert(it.explicitModLines, { line = line, modTags = craft.modTags, crafted = true })
+                end
+                it:BuildAndParseRaw()
+                return S2(calcFunc({ repSlotName = slotName, repItem = it }))
+            end)
+            if ok and out then
+                res.bench[#res.bench + 1] = { label = table.concat(craft, " / "), side = craft.type, new = out }
+            end
+        end
+    end)
+    if not okB then res.bench_error = tostring(errB) end
+
+    -- 4) Random modifiers: single ones, best pairs and replacing the weakest one
     local okC, errC = pcall(function()
-        if not (item.crafted and item.rarity == "RARE" and item.affixes) then return end
+        if info.locked or not (item.crafted and item.rarity == "RARE" and item.affixes) then return end
         res.combos = {}
         res.replace = {}
         local quality = (main and main.defaultItemAffixQuality) or 0.5
@@ -939,6 +1011,13 @@ function SuggestUpgrades(raw, slotName)
         end
 
         local open = { Prefix = openSlots("prefixes"), Suffix = openSlots("suffixes") }
+        -- bench and unknown modifiers take a slot too, although PoB does not list them among the affixes
+        for side, listName in pairs({ Prefix = "prefixes", Suffix = "suffixes" }) do
+            if info.headers then
+                local free = math.max(0, limitOf(listName) - info[side])
+                while #open[side] > free do table.remove(open[side]) end
+            end
+        end
         res.open_prefix, res.open_suffix = #open.Prefix, #open.Suffix
 
         -- 3a) pojedyncze modyfikatory na wolne miejsca

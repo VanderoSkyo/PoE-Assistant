@@ -24,6 +24,7 @@ are stand-ins modelled on Path of Building's `HeadlessWrapper.lua`.
 | [lupa](https://github.com/scoder/lupa) | MIT |
 | [CustomTkinter](https://github.com/TomSchimansky/CustomTkinter) | MIT |
 | Roboto font (part of CustomTkinter) | Apache-2.0 |
+| Alegreya Sans and Alegreya SC fonts (in `fonts`) - (c) The Alegreya Sans / Alegreya Project Authors | SIL OFL 1.1 ([Sans](licenses/Alegreya-Sans-font.txt), [SC](licenses/Alegreya-SC-font.txt)) |
 | [darkdetect](https://github.com/albertosottile/darkdetect) | BSD-3-Clause |
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 or BSD-2-Clause |
 | [pyperclip](https://github.com/asweigart/pyperclip) | BSD-3-Clause |
